@@ -96,22 +96,71 @@ const TITLE_HINTS = {
   funny: MOOD_ALIASES.funny,
 };
 
-export function guessTrendMood(trend) {
-  const text = [trend?.song, ...(trend?.videos || []).map(v => v.title)].join(' ').toLowerCase();
-  const words = new Set(text.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+export const MOOD_LANES = Object.keys(MOOD_ALIASES);
+
+export function guessMoodFromText(text) {
+  const words = String(text || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   let best = null, bestHits = 0;
   for (const [lane, hints] of Object.entries(TITLE_HINTS)) {
-    const hits = hints.filter(h => words.has(h)).length;
+    // Exact word, or a hashtag-style compound like "sadstatus" / "lovestatus".
+    // Exact words count double so "#cat lovers" doesn't outvote "#funny".
+    const hits = hints.reduce((n, h) =>
+      n + (words.includes(h) ? 2 : words.some(w => h.length >= 3 && w.length > h.length && w.startsWith(h)) ? 1 : 0), 0);
     if (hits > bestHits) { best = lane; bestHits = hits; }
   }
   return best;
+}
+
+export function guessTrendMood(trend) {
+  return guessMoodFromText([trend?.song, ...(trend?.videos || []).map(v => v.title)].join(' '));
+}
+
+// ── YouTube videos counted toward mood picks ────────────────────────────────
+// Kept apart from kits so they don't show up as to-do items or touch the
+// posting streak; getInsights() merges both.
+const YT_KEY = 'reel_yt_results';
+
+function readYt() {
+  try { return JSON.parse(localStorage.getItem(YT_KEY) || '[]'); } catch { return []; }
+}
+function writeYt(list) {
+  try { localStorage.setItem(YT_KEY, JSON.stringify(list)); } catch {}
+  return list;
+}
+
+export function getCountedVideos() {
+  return Object.fromEntries(readYt().map(r => [r.ytId, r]));
+}
+
+export function countYouTubeVideo(v, mood) {
+  const rec = {
+    ytId: v.id,
+    song: v.title,
+    kit: { mood: normalizeMood(mood) },
+    results: { views: v.views || 0, saves: 0, likes: v.likes || 0, loggedAt: Date.now() },
+  };
+  return writeYt([rec, ...readYt().filter(r => r.ytId !== v.id)]);
+}
+
+export function uncountYouTubeVideo(ytId) {
+  return writeYt(readYt().filter(r => r.ytId !== ytId));
+}
+
+// Views keep growing after a video is counted — refresh them from a fresh
+// channel load so mood picks use current numbers.
+export function refreshCountedVideos(videos) {
+  const byId = new Map(videos.map(v => [v.id, v]));
+  return writeYt(readYt().map(r => {
+    const v = byId.get(r.ytId);
+    return v ? { ...r, song: v.title, results: { ...r.results, views: v.views || 0, likes: v.likes || 0, loggedAt: Date.now() } } : r;
+  }));
 }
 
 // What is actually working for THIS creator — grouped by the kit's mood.
 // Needs a few logged posts before it says anything, so it doesn't draw
 // confident conclusions from one lucky reel.
 export function getInsights() {
-  const logged = read().filter(k => k.results?.loggedAt && k.results.views > 0);
+  const logged = [...read(), ...readYt()].filter(k => k.results?.loggedAt && k.results.views > 0);
   if (logged.length < 3) {
     return { ready: false, need: 3 - logged.length, logged: logged.length };
   }

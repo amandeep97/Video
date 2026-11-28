@@ -318,11 +318,11 @@ export default function Producer() {
                   <span className="text-white/30"> Based on {pref.logged} logged posts.</span>
                 </p>
               </div>
-            ) : stats.posted > 0 ? (
+            ) : stats.posted > 0 || insights.logged > 0 ? (
               <p className="text-xs text-white/40 bg-white/5 border border-white/10 rounded-xl p-3">
                 {insights.ready
                   ? 'Your moods are performing about the same so far — picks will personalise once one clearly wins.'
-                  : `Log results on ${insights.need} more posted ${insights.need === 1 ? 'reel' : 'reels'} in My Content and these picks will start favouring the moods that work for you.`}
+                  : `Log results on ${insights.need} more posted ${insights.need === 1 ? 'reel' : 'reels'} (My Content, or Count for mood picks in YouTube Studio) and these picks will start favouring the moods that work for you.`}
               </p>
             ) : null}
 

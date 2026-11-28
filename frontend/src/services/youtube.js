@@ -199,19 +199,67 @@ export function engagementRate(v) {
 
 // For your own channel: a video is a "winner" if it beats your channel's
 // typical performance. Pass the median views of the set as the baseline.
-export function verdictForOwn(v, baselineViews) {
+function plural(n, word) {
+  return `${(n || 0).toLocaleString()} ${n === 1 ? word : word + 's'}`;
+}
+
+export function ageDays(v) {
+  const t = Date.parse(v.publishedAt || '');
+  return Number.isFinite(t) ? (Date.now() - t) / 86400000 : null;
+}
+
+function ageText(days) {
+  if (days == null) return '';
+  if (days < 1) return `${Math.max(1, Math.round(days * 24))}h ago`;
+  if (days < 60) return `${Math.round(days)} ${Math.round(days) === 1 ? 'day' : 'days'} ago`;
+  return `${Math.round(days / 30)} months ago`;
+}
+
+export function verdictForOwn(v, baselineViews, videoCount = 0) {
   const er = engagementRate(v);
+  const days = ageDays(v);
   const ratio = baselineViews ? v.views / baselineViews : 1;
+  const posted = days != null ? `Posted ${ageText(days)}` : '';
   const notes = [
-    `${v.views.toLocaleString()} views · ${v.likes.toLocaleString()} likes · ${v.comments.toLocaleString()} comments`,
-    `Engagement ${er.toFixed(1)}% — ${er >= 4 ? 'strong' : er >= 1.5 ? 'okay' : 'weak, the hook/title isn\'t landing'}.`,
+    [`${plural(v.views, 'view')} · ${plural(v.likes, 'like')} · ${plural(v.comments, 'comment')}`, posted].filter(Boolean).join(' · '),
   ];
-  let tier, label, color;
-  if (v.views < 100) { tier = 'early'; label = 'Too early'; color = 'slate'; notes.push('Give it a few days.'); }
-  else if (ratio >= 2 && er >= 2) { tier = 'winner'; label = '🏆 Breakout — repeat this'; color = 'green'; notes.push(`${ratio.toFixed(1)}× your usual views. Copy this title style + mood.`); }
-  else if (ratio >= 0.8) { tier = 'solid'; label = '👍 Solid'; color = 'cyan'; notes.push('Around your normal. Sharpen the title to push it.'); }
-  else { tier = 'weak'; label = '🔧 Underperformed'; color = 'amber'; notes.push('Below your usual. Rework the first frame and title.'); }
-  return { ...v, er, ratio, tier, label, color, notes };
+
+  // Engagement % on a few dozen views is mostly noise — one like swings it.
+  const erNote = v.views < 100
+    ? 'Too few views to judge engagement yet.'
+    : `Engagement ${er.toFixed(1)}% — ${er >= 4 ? 'strong' : er >= 1.5 ? 'okay' : 'weak, the hook/title isn\'t landing'}.`;
+
+  // "Too early" means genuinely new — not just low views. Shorts get most of
+  // their push in the first ~3 days.
+  const isNew = days != null ? days < 3 : v.views < 100;
+  // With only one or two videos, "your norm" is barely a norm.
+  const thinBaseline = videoCount > 0 && videoCount < 3;
+
+  let label, color;
+  if (isNew) {
+    label = 'Too early'; color = 'slate';
+    notes.push(days != null
+      ? `Shorts get most of their push in the first 3 days — check back ${days < 2 ? 'in a couple of days' : 'tomorrow'}.`
+      : 'Give it a few days.');
+  } else if (v.views < 100) {
+    label = '📉 Low reach'; color = 'amber';
+    notes.push(erNote);
+    notes.push('YouTube didn\'t push this one. On the next video, make the first second stop the scroll and put the song name first in the title.');
+  } else if (ratio >= 2 && er >= 2) {
+    label = '🏆 Breakout — repeat this'; color = 'green';
+    notes.push(erNote);
+    notes.push(`${ratio.toFixed(1)}× your usual views. Copy this title style + mood.`);
+  } else if (ratio >= 0.8) {
+    label = '👍 Solid'; color = 'cyan';
+    notes.push(erNote);
+    notes.push('Around your normal. Sharpen the title to push it.');
+  } else {
+    label = '🔧 Underperformed'; color = 'amber';
+    notes.push(erNote);
+    notes.push('Below your usual. Rework the first frame and title.');
+  }
+  if (!isNew && thinBaseline) notes.push('Compared against only a couple of videos — this gets more reliable as you post more.');
+  return { ...v, er, ratio, days, label, color, notes };
 }
 
 export function median(nums) {

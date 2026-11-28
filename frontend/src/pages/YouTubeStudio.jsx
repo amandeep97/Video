@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Youtube, Loader2, Search, Eye, ThumbsUp, MessageCircle,
-  RefreshCw, LogOut, Sparkles, ExternalLink, AlertCircle, Copy, Check, KeyRound,
+  RefreshCw, LogOut, Sparkles, ExternalLink, AlertCircle, Copy, Check, KeyRound, Target,
 } from 'lucide-react';
 import {
   getYtKey, saveYtKey, getCachedChannel, cacheChannel, clearYtChannel,
@@ -10,6 +10,10 @@ import {
   verdictForOwn, engagementRate, median,
 } from '../services/youtube.js';
 import { callAI, hasValidKey } from '../services/api.js';
+import {
+  getCountedVideos, countYouTubeVideo, uncountYouTubeVideo, refreshCountedVideos,
+  guessMoodFromText, MOOD_LANES, getMoodPreference, getInsights,
+} from '../services/kits.js';
 
 const COLORS = {
   green: 'border-green-500/30 bg-green-500/10 text-green-300',
@@ -35,7 +39,7 @@ function Stat({ icon: Icon, value }) {
   );
 }
 
-function VideoRow({ v, badge, badgeColor, notes, rank }) {
+function VideoRow({ v, badge, badgeColor, notes, rank, footer }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-white/5 overflow-hidden">
       <div className="flex gap-3 p-3">
@@ -69,6 +73,37 @@ function VideoRow({ v, badge, badgeColor, notes, rank }) {
           ))}
         </ul>
       )}
+      {footer}
+    </div>
+  );
+}
+
+// Lets a real upload feed the AI Producer's mood picks.
+function CountForPicks({ v, counted, onChange }) {
+  const [mood, setMood] = useState(() => counted?.kit?.mood || guessMoodFromText(v.title) || 'sad');
+  if (counted) {
+    return (
+      <div className="px-3 pb-3 flex items-center gap-2 text-xs">
+        <span className="flex items-center gap-1.5 text-green-300 flex-1">
+          <Check className="w-3.5 h-3.5" /> Counted for mood picks as <b className="capitalize">{counted.kit.mood}</b>
+        </span>
+        <button onClick={() => { uncountYouTubeVideo(v.id); onChange(); }}
+          className="text-white/30 hover:text-white transition-all">Undo</button>
+      </div>
+    );
+  }
+  return (
+    <div className="px-3 pb-3 flex items-center gap-2 text-xs">
+      <Target className="w-3.5 h-3.5 text-white/30 flex-shrink-0" />
+      <span className="text-white/40">Mood</span>
+      <select value={mood} onChange={e => setMood(e.target.value)}
+        className="bg-white/5 border border-white/10 rounded-lg px-2 py-1 text-white capitalize">
+        {MOOD_LANES.map(m => <option key={m} value={m} className="bg-dark-900">{m}</option>)}
+      </select>
+      <button onClick={() => { countYouTubeVideo(v, mood); onChange(); }}
+        className="ml-auto font-semibold px-3 py-1.5 rounded-lg bg-brand-500/20 border border-brand-500/30 text-brand-300 hover:bg-brand-500/30 transition-all">
+        Count for mood picks
+      </button>
     </div>
   );
 }
@@ -88,6 +123,8 @@ function MyChannel({ apiKey }) {
       cacheChannel(c); setChannel(c);
       const vids = await fetchChannelVideos(c.uploads, apiKey, 15);
       setVideos(vids);
+      refreshCountedVideos(vids);
+      setCounted(getCountedVideos());
     } catch (e) { setError(e.message); }
     finally { setLoading(false); }
   };
@@ -97,10 +134,15 @@ function MyChannel({ apiKey }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [counted, setCounted] = useState(() => getCountedVideos());
+  const recount = () => setCounted(getCountedVideos());
+  const pref = getMoodPreference();
+  const insights = getInsights();
+
   const disconnect = () => { clearYtChannel(); setChannel(null); setVideos([]); setInput(''); };
 
   const baseline = median(videos.map(v => v.views));
-  const ranked = videos.map(v => verdictForOwn(v, baseline));
+  const ranked = videos.map(v => verdictForOwn(v, baseline, videos.length));
 
   if (!channel) {
     return (
@@ -127,7 +169,7 @@ function MyChannel({ apiKey }) {
         {channel.thumb && <img src={channel.thumb} alt="" className="w-12 h-12 rounded-full object-cover" />}
         <div className="flex-1 min-w-0">
           <p className="font-bold text-white truncate">{channel.title}</p>
-          <p className="text-xs text-white/40">{num(channel.subscribers)} subscribers · {num(channel.videoCount)} videos</p>
+          <p className="text-xs text-white/40">{num(channel.subscribers)} {channel.subscribers === 1 ? 'subscriber' : 'subscribers'} · {num(channel.videoCount)} {channel.videoCount === 1 ? 'video' : 'videos'}</p>
         </div>
         <button onClick={() => load(channel)} disabled={loading} title="Refresh"
           className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/60 hover:text-white transition-all">
@@ -145,8 +187,21 @@ function MyChannel({ apiKey }) {
         <p className="text-center text-white/40 text-sm py-10">No videos found. Post a few Shorts, then come back.</p>
       ) : (
         <>
-          <p className="text-xs text-white/30 uppercase tracking-widest font-semibold">Your last {ranked.length} videos · vs your {num(Math.round(baseline))}-view norm</p>
-          {ranked.map(v => <VideoRow key={v.id} v={v} badge={v.label} badgeColor={v.color} notes={v.notes} />)}
+          <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/50 leading-snug flex gap-2">
+            <Target className="w-4 h-4 text-green-400 flex-shrink-0" />
+            {pref ? (
+              <span>Mood picks are on: your <b className="text-white capitalize">{pref.best}</b> videos get <b className="text-white">{pref.lift}×</b> the views of <span className="capitalize">{pref.weak}</span>. The AI Producer favours {pref.best} trends.</span>
+            ) : insights.ready ? (
+              <span>{insights.logged} videos counted — no mood is clearly ahead yet, so the AI Producer isn't favouring one.</span>
+            ) : (
+              <span>Tap <b className="text-white/70">Count for mood picks</b> on your videos. After {insights.need} more, the AI Producer starts favouring the mood that gets you the most views.</span>
+            )}
+          </div>
+          <p className="text-xs text-white/30 uppercase tracking-widest font-semibold">Your last {ranked.length} {ranked.length === 1 ? 'video' : 'videos'} · vs your {num(Math.round(baseline))}-view norm</p>
+          {ranked.map(v => (
+            <VideoRow key={v.id} v={v} badge={v.label} badgeColor={v.color} notes={v.notes}
+              footer={<CountForPicks v={v} counted={counted[v.id]} onChange={recount} />} />
+          ))}
         </>
       )}
     </div>
