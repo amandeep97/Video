@@ -10,7 +10,8 @@ import {
   recordVideo, prepareAudio, canRecord,
 } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
-import { getLyrics } from '../services/lyrics.js';
+import { getLyrics, saveLyrics } from '../services/lyrics.js';
+import { TapSync } from '../components/EditPlan.jsx';
 
 const HANDLE_KEY = 'reel_handle';
 const LENGTHS = [15, 20, 30];
@@ -142,6 +143,8 @@ export default function Make() {
 
   const blobUrl = useMemo(() => (blob ? URL.createObjectURL(blob) : ''), [blob]);
   const kit = rec?.kit;
+  const [, setLyrTick] = useState(0);
+  const [lyricsText, setLyricsText] = useState(() => getLyrics(getKit(id)?.song)?.text || '');
   const lyr = rec ? getLyrics(rec.song) : null;
   const usingLyrics = !!lyr?.lines?.length;
   const lines = usingLyrics ? lyr.lines.map(t => ({ pa: t })) : (kit?.overlays || []).slice(0, 6);
@@ -410,6 +413,30 @@ export default function Make() {
                   </div>
                 )}
                 {!song && <p className="text-[11px] text-white/30 mt-1">No song? Render silent and add the song inside YouTube/Instagram from their music library.</p>}
+              </div>
+
+              <div>
+                <p className="text-xs text-white/40 mb-1.5">Text on the video</p>
+                <textarea value={lyricsText} rows={4} disabled={phase === 'recording'}
+                  onChange={e => setLyricsText(e.target.value)}
+                  onBlur={e => {
+                    const changed = e.target.value !== (lyr?.text || '');
+                    saveLyrics(rec.song, changed ? { text: e.target.value, times: null } : { text: e.target.value });
+                    setLyrTick(t => t + 1);
+                  }}
+                  placeholder={'Type the song lyrics you\'ll show — one line each (the hook, 4–8 lines).\nLeave empty to use the kit\'s story lines.'}
+                  className="input-field text-sm w-full leading-relaxed" />
+                {usingLyrics && song && (
+                  <div className="mt-2">
+                    <TapSync song={song} songStart={songStart} lines={lyr.lines} synced={!!times}
+                      onDone={({ songStart: ss, times: tt }) => { setSongStart(ss); saveLyrics(rec.song, { songStart: ss, times: tt }); setLyrTick(t => t + 1); }} />
+                  </div>
+                )}
+                <p className="text-[11px] text-white/35 mt-1">
+                  {usingLyrics
+                    ? (song ? (times ? 'Lines are timed to your taps.' : 'Tap "Time the lyrics" so each line appears exactly when it\'s sung.') : 'Choose the song above, then you can time each line to it.')
+                    : 'Showing the kit\'s story lines. Type lyrics above to use the song\'s own words instead.'}
+                </p>
               </div>
 
               <div className="flex items-center gap-2">

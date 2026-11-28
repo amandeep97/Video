@@ -128,7 +128,7 @@ function Clips({ terms }) {
 }
 
 // ── Tap along to time the lyrics ────────────────────────────────────────────
-function TapSync({ song, songStart, lines, synced, onDone }) {
+export function TapSync({ song, songStart, lines, synced, onDone }) {
   const audio = useRef(null);
   const [taps, setTaps] = useState(null); // null = not running
 
