@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { getKit, setStatus, STATUS } from '../services/kits.js';
 import {
-  W, H, writeScenePrompts, makeSceneImage, drawFrame, ensureFonts,
+  W, H, writeScenePrompts, makeSceneImage, stockSceneImage, hasStockBackup, drawFrame, ensureFonts,
   recordVideo, prepareAudio, canRecord,
 } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
@@ -172,10 +172,35 @@ export default function Make() {
     return () => { previewing.current = false; cancelAnimationFrame(raf); };
   }, [phase]);
 
+  const [waitMsg, setWaitMsg] = useState('');
+
   const loadOne = async (i, prompt, seedBase) => {
-    const img = await makeSceneImage(prompt, kit.mood, seedBase + i * 37);
+    let img = await makeSceneImage(prompt, kit.mood, seedBase + i * 37,
+      secs => setWaitMsg(`Free image service is busy — waiting ${secs}s, then trying scene ${i + 1} again…`));
+    if (!img) img = await stockSceneImage((kit.footage || [])[i % Math.max(1, (kit.footage || []).length)]);
+    setWaitMsg('');
     setImages(prev => { const n = [...prev]; n[i] = img; return n; });
     setLoaded(x => x + 1);
+    return img;
+  };
+
+  // One at a time with a short pause — the free service rejects bursts.
+  const loadSequential = async (items, seedBase) => {
+    for (let k = 0; k < items.length; k++) {
+      const [i, p] = items[k];
+      await loadOne(i, p, seedBase);
+      if (k < items.length - 1) await new Promise(r => setTimeout(r, 1500));
+    }
+  };
+
+  const retryFailed = async () => {
+    const failed = images.map((img, i) => (img === null ? i : -1)).filter(i => i >= 0);
+    if (!failed.length) return;
+    setPhase('scenes');
+    setImages(prev => prev.map(img => (img === null ? undefined : img)));
+    setLoaded(x => x - failed.length);
+    await loadSequential(failed.map(i => [i, prompts[i]]), Math.floor(Math.random() * 100000));
+    setPhase('ready');
   };
 
   const createScenes = async () => {
@@ -184,11 +209,7 @@ export default function Make() {
     await ensureFonts();
     const ps = await writeScenePrompts(kit);
     setPrompts(ps);
-    const seedBase = Math.floor(Math.random() * 100000);
-    // Two at a time — the free image service throttles bursts.
-    const queue = ps.map((p, i) => [i, p]);
-    const worker = async () => { while (queue.length) { const [i, p] = queue.shift(); await loadOne(i, p, seedBase); } };
-    await Promise.all([worker(), worker()]);
+    await loadSequential(ps.map((p, i) => [i, p]), Math.floor(Math.random() * 100000));
     setPhase('ready');
   };
 
@@ -310,8 +331,20 @@ export default function Make() {
                   </button>
                 ))}
               </div>
+              {phase === 'scenes' && (
+                <p className="text-[11px] text-white/40 mt-1.5">{waitMsg || 'Free AI images come one at a time — about 10–20 seconds each.'}</p>
+              )}
               {missing > 0 && phase === 'ready' && (
-                <p className="text-[11px] text-amber-300/80 mt-1.5">{missing} {missing === 1 ? 'scene' : 'scenes'} didn't load (the free image service is busy) — tap to retry, or render anyway with a plain background.</p>
+                <div className="mt-2 space-y-1.5">
+                  <button onClick={retryFailed}
+                    className="w-full py-2 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center gap-1.5">
+                    <RefreshCw className="w-3.5 h-3.5" /> Retry {missing} failed {missing === 1 ? 'scene' : 'scenes'}
+                  </button>
+                  <p className="text-[11px] text-white/40 leading-snug">
+                    The free image service is busy right now. Retry in a minute, or make the video anyway — failed scenes get a dark background.
+                    {!hasStockBackup() && ' Tip: save a free Pexels key in 🔑 settings on the Today screen and failed scenes use a real stock photo instead.'}
+                  </p>
+                </div>
               )}
             </div>
 

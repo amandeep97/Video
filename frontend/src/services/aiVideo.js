@@ -58,24 +58,57 @@ function loadImage(src) {
   });
 }
 
-export async function makeSceneImage(prompt, mood, seed) {
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function fetchImage(url, headers, timeoutMs = 70000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers });
+    if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; e.retryAfter = +res.headers.get('retry-after') || 0; throw e; }
+    const blob = await res.blob();
+    if (!blob.type.startsWith('image/')) throw new Error('not an image');
+    return await loadImage(URL.createObjectURL(blob)); // blob URL keeps the canvas untainted
+  } finally { clearTimeout(timer); }
+}
+
+// Free AI image. The free service turns away bursts (HTTP 429), so callers
+// load one at a time and this waits and retries with growing pauses.
+export async function makeSceneImage(prompt, mood, seed, onWait) {
   const full = `${prompt}, ${lookFor(mood).prompt}, cinematic vertical photo, 35mm film still, shallow depth of field, no text, no letters, no watermark`;
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(full)}?width=${W}&height=${H}&nologo=true&seed=${seed}`;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 70000);
+  const waits = [6000, 12000, 20000];
+  for (let attempt = 0; attempt <= waits.length; attempt++) {
     try {
-      const res = await fetch(attempt ? url.replace(`seed=${seed}`, `seed=${seed + 991}`) : url, { signal: ctrl.signal });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (!blob.type.startsWith('image/')) throw new Error('not an image');
-      return await loadImage(URL.createObjectURL(blob)); // blob URL keeps the canvas untainted
-    } catch {
-      if (attempt === 1) return null;
-      await new Promise(r => setTimeout(r, 3000));
-    } finally { clearTimeout(timer); }
+      return await fetchImage(url);
+    } catch (e) {
+      if (attempt === waits.length) return null;
+      const ms = Math.max(waits[attempt], (e.retryAfter || 0) * 1000);
+      onWait?.(Math.round(ms / 1000));
+      await sleep(ms);
+    }
   }
   return null;
+}
+
+// Backup when the free AI service won't answer: a real portrait stock photo
+// from Pexels, if the user has saved a Pexels key in the app.
+export async function stockSceneImage(query) {
+  let key = '';
+  try { key = localStorage.getItem('pexels_key') || ''; } catch {}
+  if (!key || !query) return null;
+  try {
+    const res = await fetch(`https://api.pexels.com/v1/search?query=${encodeURIComponent(query)}&orientation=portrait&per_page=10`, { headers: { Authorization: key } });
+    if (!res.ok) return null;
+    const photos = (await res.json()).photos || [];
+    if (!photos.length) return null;
+    const pick = photos[Math.floor(Math.random() * Math.min(5, photos.length))];
+    return await fetchImage(pick.src?.portrait || pick.src?.large, undefined, 30000);
+  } catch { return null; }
+}
+
+export function hasStockBackup() {
+  try { return !!localStorage.getItem('pexels_key'); } catch { return false; }
 }
 
 // ── 3. drawing ──────────────────────────────────────────────────────────────
