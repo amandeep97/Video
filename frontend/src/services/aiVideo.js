@@ -200,11 +200,14 @@ function imageFor(images, i, n) {
 }
 
 // Draw the whole video at time t (seconds).
-export function drawFrame(ctx, t, { images, lines, total, mood, translit, handle }) {
+export function drawFrame(ctx, t, { images, lines, total, mood, translit, handle, times }) {
   const n = Math.max(1, lines.length);
-  const d = total / n;
-  const i = Math.min(n - 1, Math.floor(t / d));
-  const local = t - i * d;
+  // times = tap-synced [start of each line…, end]; otherwise equal parts.
+  const starts = times && times.length === n + 1 ? times : Array.from({ length: n + 1 }, (_, k) => (k * total) / n);
+  let i = 0;
+  while (i < n - 1 && t >= starts[i + 1]) i++;
+  const d = Math.max(0.3, starts[i + 1] - starts[i]);
+  const local = t - starts[i];
 
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   drawScene(ctx, imageFor(images, i, n), i, (local + XFADE) / (d + XFADE), 1);

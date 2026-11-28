@@ -3,6 +3,8 @@ import {
   Music, Loader2, Copy, Check, Download, Share2, RefreshCw, ExternalLink, AlertCircle, Clapperboard,
 } from 'lucide-react';
 import { findTempo, buildPlan, planText, getPexelsKey, findVerticalClip, downloadClip } from '../services/editPlan.js';
+import { getLyrics, saveLyrics } from '../services/lyrics.js';
+import { useRef } from 'react';
 
 const LENGTHS = [15, 20, 30];
 
@@ -125,17 +127,79 @@ function Clips({ terms }) {
   );
 }
 
+// ── Tap along to time the lyrics ────────────────────────────────────────────
+function TapSync({ song, songStart, lines, synced, onDone }) {
+  const audio = useRef(null);
+  const [taps, setTaps] = useState(null); // null = not running
+
+  const start = () => {
+    const a = new Audio(URL.createObjectURL(song));
+    a.currentTime = Math.max(0, Number(songStart) || 0);
+    a.play().catch(() => {});
+    audio.current = a;
+    setTaps([]);
+  };
+  const stop = () => { audio.current?.pause(); audio.current = null; setTaps(null); };
+
+  const tap = () => {
+    const t = audio.current?.currentTime ?? 0;
+    const next = [...taps, t];
+    if (next.length === lines.length + 1) {
+      audio.current?.pause(); audio.current = null; setTaps(null);
+      const first = next[0];
+      onDone({ songStart: Math.round(first * 10) / 10, times: next.map(x => Math.round((x - first) * 100) / 100) });
+    } else setTaps(next);
+  };
+
+  if (!taps) {
+    return (
+      <button onClick={start}
+        className={`w-full py-2.5 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 ${synced ? 'bg-white/5 border-white/10 text-white/60' : 'bg-pink-500/15 border-pink-500/30 text-pink-200'}`}>
+        <Music className="w-3.5 h-3.5" /> {synced ? '✓ Timed to the song · redo' : 'Time the lyrics: play the song & tap along'}
+      </button>
+    );
+  }
+  const k = taps.length;
+  return (
+    <div className="space-y-2">
+      <button onClick={tap}
+        className="w-full rounded-2xl p-4 bg-gradient-to-br from-pink-500 to-orange-500 text-white text-center active:scale-[0.98] transition-transform">
+        <p className="text-[10px] font-bold uppercase tracking-widest opacity-80">
+          {k < lines.length ? `Tap the moment line ${k + 1} is sung` : 'Tap when the last line ends'}
+        </p>
+        <p className="text-lg font-bold mt-1 leading-snug">{k < lines.length ? lines[k] : '■ end'}</p>
+        {k + 1 < lines.length && <p className="text-[11px] opacity-70 mt-1">next: {lines[k + 1]}</p>}
+      </button>
+      <button onClick={stop} className="w-full text-[11px] text-white/40">Cancel</button>
+    </div>
+  );
+}
+
 // ── Plan ────────────────────────────────────────────────────────────────────
-export default function EditPlan({ kit }) {
+export default function EditPlan({ kit, songKey }) {
   const [length, setLength] = useState(20);
+  const [lyrics, setLyrics] = useState(() => (songKey ? getLyrics(songKey) : null));
+  const [mode, setMode] = useState('lyrics');
+  const [lyricsText, setLyricsText] = useState(() => (songKey ? getLyrics(songKey)?.text || '' : ''));
   const [song, setSong] = useState(null);
-  const [songStart, setSongStart] = useState(0);
+  const [songStart, setSongStart] = useState(() => (songKey ? getLyrics(songKey)?.songStart || 0 : 0));
   const [tempo, setTempo] = useState(null);
   const [analysing, setAnalysing] = useState(false);
   const [tempoErr, setTempoErr] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const plan = useMemo(() => buildPlan(kit, { length, bpm: tempo?.bpm }), [kit, length, tempo]);
+  const useLyrics = mode === 'lyrics' && lyrics?.lines?.length > 0;
+  const plan = useMemo(() => buildPlan(kit, { length, bpm: tempo?.bpm, lyrics: useLyrics ? lyrics : null }), [kit, length, tempo, useLyrics, lyrics]);
+
+  const commitLyrics = (text) => {
+    if (!songKey) return;
+    const changed = text !== (lyrics?.text || '');
+    setLyrics(saveLyrics(songKey, changed ? { text, times: null } : { text }));
+  };
+  const onSynced = ({ songStart: ss, times }) => {
+    setSongStart(ss);
+    setLyrics(saveLyrics(songKey, { text: lyricsText, songStart: ss, times }));
+  };
   const usedClips = useMemo(() => [...new Set(plan.rows.map(r => r.clip))].map(i => plan.clips[i]), [plan]);
 
   const analyse = async (file, start = songStart) => {
@@ -160,7 +224,29 @@ export default function EditPlan({ kit }) {
         </button>
       </div>
 
-      <div className="flex gap-1.5">
+      {songKey && (
+        <div className="flex gap-1.5">
+          {[{ id: 'lyrics', label: '🎵 Song lyrics' }, { id: 'story', label: '✍️ Story lines' }].map(m => (
+            <button key={m.id} onClick={() => setMode(m.id)}
+              className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border ${mode === m.id ? 'bg-cyan-500/20 border-cyan-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>{m.label}</button>
+          ))}
+        </div>
+      )}
+
+      {mode === 'lyrics' && songKey && (
+        <div className="space-y-1.5">
+          <textarea value={lyricsText} rows={5}
+            onChange={e => setLyricsText(e.target.value)} onBlur={e => commitLyrics(e.target.value)}
+            placeholder={'Type the lyric lines you\'ll show — one per line.\nJust the hook you\'re using (4–8 lines), in Gurmukhi or Roman.'}
+            className="input-field text-sm w-full leading-relaxed" />
+          <p className="text-[10px] text-white/35">The app doesn't download lyrics — type the part of the song you're using. Saved for this song on your phone.{!lyrics?.lines?.length && ' Until you add lyrics, the plan below uses the story lines.'}</p>
+          {lyrics?.lines?.length > 0 && !song && (
+            <p className="text-[11px] text-pink-200/80">Choose the song below to time each line exactly to when it's sung.</p>
+          )}
+        </div>
+      )}
+
+      <div className={`flex gap-1.5 ${plan.synced ? 'hidden' : ''}`}>
         {LENGTHS.map(s => (
           <button key={s} onClick={() => setLength(s)}
             className={`flex-1 py-1.5 rounded-lg text-xs font-semibold border ${length === s ? 'bg-cyan-500/20 border-cyan-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>{s}s</button>
@@ -188,6 +274,10 @@ export default function EditPlan({ kit }) {
         {tempoErr && <p className="text-[11px] text-amber-300 mt-1">{tempoErr}</p>}
       </div>
 
+      {useLyrics && song && (
+        <TapSync song={song} songStart={songStart} lines={lyrics.lines} synced={plan.synced} onDone={onSynced} />
+      )}
+
       <div className="space-y-1.5">
         {plan.rows.map(r => (
           <div key={r.i} className="flex gap-2 rounded-xl bg-black/25 border border-white/5 p-2">
@@ -203,7 +293,7 @@ export default function EditPlan({ kit }) {
         ))}
       </div>
       <p className="text-[11px] text-white/40 leading-snug">
-        Total {plan.total.toFixed(1)}s{plan.bpm ? ` · each line = ${plan.beatsPerLine} beats` : ''}. In VN: add the clips in order, add the song{Number(songStart) ? ` from ${songStart}s` : ''}, then one text per line at these times. White text, soft shadow, lower-middle of the screen.
+        Total {plan.total.toFixed(1)}s{plan.synced ? ' · timed to your taps' : plan.bpm ? ` · each line = ${plan.beatsPerLine} beats` : ''}. In VN: add the clips in order, add the song{Number(songStart) ? ` from ${songStart}s` : ''}, then one text per line at these times. White text, soft shadow, lower-middle of the screen.
         {kit.firstFrame && <> First second: <span className="text-white/60">{kit.firstFrame}</span></>}
       </p>
 

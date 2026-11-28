@@ -280,6 +280,7 @@ export function getStats() {
 
 // ── AI kit generation (shared by single + batch) ────────────────────────────
 const KIT_SYSTEM = `You write viral Punjabi song-status video kits. You specialise in micro-moment specificity — the tiny exact behaviours that make someone stop scrolling and think "this is literally me." You know "ਤੇਰੀ ਯਾਦ" gets ignored but "'ਕਿਵੇਂ ਹੋ?' — 14 ਵਾਰ type ਕੀਤਾ, 14 ਵਾਰ delete" gets screenshotted and shared. BANNED phrases: ਤੇਰੀ ਯਾਦ, dil toot gaya, missing you, yaad aa raha, ਦਿਲ ਟੁੱਟਿਆ, broken heart, tenu bhulna.
+On-screen lines are the viewer's own story told over the song — NEVER mention the song, its title, the singer, the beat, the tune or "this song" in them. Do not quote or paraphrase the song's lyrics.
 Respond with valid JSON only — no markdown, no code fences.`;
 
 function kitPrompt(trend, variantNote = '', pref = getMoodPreference()) {

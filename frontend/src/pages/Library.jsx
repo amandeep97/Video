@@ -128,7 +128,7 @@ function KitCard({ rec, onChange }) {
 
       {open && (
         <div className="border-t border-white/5 p-3">
-          <KitDetail kit={rec.kit} />
+          <KitDetail kit={rec.kit} songKey={rec.song} />
         </div>
       )}
     </div>

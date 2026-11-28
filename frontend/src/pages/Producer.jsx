@@ -153,7 +153,7 @@ function KitView({ trend, onBack }) {
         )}
       </div>
 
-      <KitDetail kit={kit} />
+      <KitDetail kit={kit} songKey={trend.song} />
     </div>
   );
 }

@@ -43,8 +43,9 @@ function fmt(t) {
   return `${Math.floor(s / 60)}:${String((s % 60).toFixed(1)).padStart(4, '0')}`;
 }
 
-export function buildPlan(kit, { length = 20, bpm = null } = {}) {
-  const lines = kit.overlays || [];
+export function buildPlan(kit, { length = 20, bpm = null, lyrics = null } = {}) {
+  // Song lyrics (typed by the creator) replace the AI story lines when given.
+  const lines = lyrics?.lines?.length ? lyrics.lines.map(t => ({ pa: t })) : (kit.overlays || []);
   const n = Math.max(1, lines.length);
   const footage = kit.footage?.length ? kit.footage : ['moody night city'];
 
@@ -61,14 +62,19 @@ export function buildPlan(kit, { length = 20, bpm = null } = {}) {
     per = Math.round(per * 2) / 2;
   }
 
+  // Tap-synced lyrics: use the exact times the creator tapped.
+  const times = lyrics?.times && lyrics.times.length === n + 1 ? lyrics.times : null;
+  const at = k => (times ? times[k] : k * per);
+  if (times) { per = times[n] / n; beatsPerLine = null; }
+
   const rows = lines.map((l, i) => {
     const clip = Math.min(footage.length - 1, Math.floor((i * footage.length) / n));
     return {
       i,
-      start: i * per,
-      end: (i + 1) * per,
-      from: fmt(i * per),
-      to: fmt((i + 1) * per),
+      start: at(i),
+      end: at(i + 1),
+      from: fmt(at(i)),
+      to: fmt(at(i + 1)),
       line: l.pa,
       translit: l.translit,
       clip,
@@ -76,13 +82,13 @@ export function buildPlan(kit, { length = 20, bpm = null } = {}) {
       sameClip: i > 0 && Math.min(footage.length - 1, Math.floor(((i - 1) * footage.length) / n)) === clip,
     };
   });
-  return { rows, per, total: per * n, bpm, beatsPerLine, clips: footage };
+  return { rows, per, total: times ? times[n] : per * n, bpm: times ? null : bpm, beatsPerLine, clips: footage, synced: !!times };
 }
 
 export function planText(kit, plan, songStart = 0) {
   const head = [
     `EDIT PLAN — ${plan.total.toFixed(1)}s vertical (9:16)`,
-    plan.bpm ? `Song ~${plan.bpm} BPM · cut every ${plan.beatsPerLine} beats (${plan.per.toFixed(2)}s)` : `Cut every ${plan.per}s`,
+    plan.synced ? 'Timed to the lyrics (tap-synced)' : plan.bpm ? `Song ~${plan.bpm} BPM · cut every ${plan.beatsPerLine} beats (${plan.per.toFixed(2)}s)` : `Cut every ${plan.per}s`,
     songStart ? `Start the song at ${songStart}s` : '',
     kit.firstFrame ? `First frame: ${kit.firstFrame}` : '',
     '',

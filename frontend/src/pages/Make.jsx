@@ -10,6 +10,7 @@ import {
   recordVideo, prepareAudio, canRecord,
 } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
+import { getLyrics } from '../services/lyrics.js';
 
 const HANDLE_KEY = 'reel_handle';
 const LENGTHS = [15, 20, 30];
@@ -132,7 +133,7 @@ export default function Make() {
   const [loaded, setLoaded] = useState(0);
   const [length, setLength] = useState(20);
   const [song, setSong] = useState(null);
-  const [songStart, setSongStart] = useState(0);
+  const [songStart, setSongStart] = useState(() => { const r = getKit(id); return (r && getLyrics(r.song)?.songStart) || 0; });
   const [translit, setTranslit] = useState(false);
   const [handle, setHandle] = useState(() => { try { return localStorage.getItem(HANDLE_KEY) || ''; } catch { return ''; } });
   const [progress, setProgress] = useState(0);
@@ -141,8 +142,12 @@ export default function Make() {
 
   const blobUrl = useMemo(() => (blob ? URL.createObjectURL(blob) : ''), [blob]);
   const kit = rec?.kit;
-  const lines = (kit?.overlays || []).slice(0, 6);
-  const scene = { images, lines, total: length, mood: kit?.mood, translit, handle: handle.trim() };
+  const lyr = rec ? getLyrics(rec.song) : null;
+  const usingLyrics = !!lyr?.lines?.length;
+  const lines = usingLyrics ? lyr.lines.map(t => ({ pa: t })) : (kit?.overlays || []).slice(0, 6);
+  const times = usingLyrics ? lyr.times : null;
+  const total = times ? times[times.length - 1] : length;
+  const scene = { images, lines, total, times, mood: kit?.mood, translit, handle: handle.trim() };
   const sceneRef = useRef(scene);
   sceneRef.current = scene;
 
@@ -374,7 +379,7 @@ export default function Make() {
               <div>
                 <p className="text-xs text-white/40 mb-1.5">Length</p>
                 <div className="flex gap-1.5">
-                  {LENGTHS.map(s => (
+                  {times ? <p className="text-xs text-pink-200/80 py-1.5">Timed to your lyrics — {Math.round(total)}s (change it in the kit's Edit plan)</p> : LENGTHS.map(s => (
                     <button key={s} onClick={() => setLength(s)} disabled={phase === 'recording'}
                       className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${length === s ? 'bg-brand-500/20 border-brand-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>{s}s</button>
                   ))}
@@ -423,7 +428,7 @@ export default function Make() {
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Recording… keep this screen open</>
                 : phase === 'scenes'
                   ? <><Film className="w-4 h-4" /> Make video now with {haveImages} {haveImages === 1 ? 'picture' : 'pictures'}</>
-                  : <><Film className="w-4 h-4" /> Make the video ({length}s)</>}
+                  : <><Film className="w-4 h-4" /> Make the video ({Math.round(total)}s)</>}
             </button>
             {phase === 'recording' && <p className="text-[11px] text-white/40 text-center">It records in real time — {length} seconds. Don't lock your phone or switch apps.</p>}
           </>

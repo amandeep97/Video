@@ -25,7 +25,7 @@ export function Section({ title, copyAll, children }) {
   );
 }
 
-export default function KitDetail({ kit }) {
+export default function KitDetail({ kit, songKey }) {
   if (!kit) return null;
 
   const overlayAll = (kit.overlays || []).map(o => o.pa).join('\n');
@@ -34,7 +34,7 @@ export default function KitDetail({ kit }) {
 
   return (
     <div className="space-y-5">
-      <EditPlan kit={kit} />
+      <EditPlan kit={kit} songKey={songKey} />
 
       <Section title="First frame (stops the scroll)">
         <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-sm text-white/70 leading-relaxed">{kit.firstFrame}</div>
