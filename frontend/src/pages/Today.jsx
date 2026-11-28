@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Video, Key, Flame, Radar, Library as LibraryIcon, Youtube, Instagram, Film, Send,
-  ChevronRight, ChevronDown, ChevronUp, Target, Zap, Rocket, TestTube2, FlaskConical,
+  ChevronRight, Target, Zap, Rocket, TestTube2, FlaskConical,
   MapPin, TrendingUp, Scissors, Sparkles, AlertCircle, BarChart3, Check,
 } from 'lucide-react';
 import ApiKeyModal from '../components/ApiKeyModal.jsx';
@@ -10,15 +10,19 @@ import { hasValidKey } from '../services/api.js';
 import { getKits, getStats, getMoodPreference, getInsights, STATUS } from '../services/kits.js';
 import { getYtKey } from '../services/youtube.js';
 
-const MORE_TOOLS = [
-  { icon: Zap,          label: 'Growth Tools',      desc: 'Hooks & Shorts scripts',  route: '/tools' },
-  { icon: Rocket,       label: 'Launch Kit',        desc: 'Keywords & 30-day plan',  route: '/launch' },
-  { icon: TestTube2,    label: 'Script Lab',        desc: 'DNA clone & angles',      route: '/scriptlab' },
-  { icon: FlaskConical, label: 'Alchemy Lab',       desc: 'Viral content angles',    route: '/alchemy' },
-  { icon: MapPin,       label: 'Trend Intel',       desc: 'Live trending topics',    route: '/trends' },
-  { icon: TrendingUp,   label: 'Algorithm Cracker', desc: 'Beat the algorithm',      route: '/viral' },
-  { icon: Scissors,     label: 'Video Editor',      desc: 'Edit your own clips',     route: '/editor' },
-  { icon: Sparkles,     label: 'Explainer maker',   desc: 'Topic → narrated video',  route: '/classic' },
+const ALL_TOOLS = [
+  { icon: Radar,        label: 'AI Producer',       desc: 'What to make today',      route: '/producer',  grad: 'from-orange-500 to-pink-600' },
+  { icon: LibraryIcon,  label: 'My Content',        desc: 'Saved kits & videos',     route: '/library',   grad: 'from-violet-500 to-purple-600' },
+  { icon: Scissors,     label: 'Video Editor',      desc: 'Edit your videos',        route: '/editor',    grad: 'from-violet-400 to-purple-600' },
+  { icon: Sparkles,     label: 'AI Video Creator',  desc: 'Topic → full video (old home)', route: '/classic', grad: 'from-brand-500 to-purple-600' },
+  { icon: Youtube,      label: 'YouTube Studio',    desc: 'Spy + analyze + titles',  route: '/youtube',   grad: 'from-red-500 to-red-600' },
+  { icon: Instagram,    label: 'Reel Insights',     desc: 'Analyze your reels',      route: '/insights',  grad: 'from-pink-500 to-orange-500' },
+  { icon: Zap,          label: 'Growth Tools',      desc: 'Hooks & Shorts scripts',  route: '/tools',     grad: 'from-cyan-400 to-blue-500' },
+  { icon: Rocket,       label: 'Launch Kit',        desc: 'Keywords & 30-day plan',  route: '/launch',    grad: 'from-sky-400 to-indigo-500' },
+  { icon: TestTube2,    label: 'Script Lab',        desc: 'DNA clone & angles',      route: '/scriptlab', grad: 'from-rose-400 to-pink-600' },
+  { icon: FlaskConical, label: 'Alchemy Lab',       desc: 'Viral content angles',    route: '/alchemy',   grad: 'from-amber-400 to-orange-500' },
+  { icon: MapPin,       label: 'Trend Intel',       desc: 'Live trending topics',    route: '/trends',    grad: 'from-orange-400 to-red-500' },
+  { icon: TrendingUp,   label: 'Algorithm Cracker', desc: 'Beat the algorithm',      route: '/viral',     grad: 'from-green-400 to-emerald-600' },
 ];
 
 function Step({ n, label, value, active, done }) {
@@ -35,7 +39,6 @@ function Step({ n, label, value, active, done }) {
 export default function Today() {
   const navigate = useNavigate();
   const [showKey, setShowKey] = useState(false);
-  const [more, setMore] = useState(false);
 
   const kits = getKits();
   const stats = getStats();
@@ -162,43 +165,21 @@ export default function Today() {
           <ChevronRight className="w-4 h-4 text-white/25 flex-shrink-0" />
         </button>
 
-        {/* Main tools */}
+        {/* All tools — every tool from before, always visible */}
+        <p className="text-xs text-white/30 uppercase tracking-widest font-semibold pt-1">All tools</p>
         <div className="grid grid-cols-2 gap-2.5">
-          {[
-            { icon: Radar,       label: 'AI Producer',    desc: 'What to make today',  route: '/producer', grad: 'from-orange-500 to-pink-600' },
-            { icon: LibraryIcon, label: 'My Content',     desc: stats.todo ? `${stats.todo} to make · ${stats.made} to post` : 'Saved kits & videos', route: '/library', grad: 'from-violet-500 to-purple-600' },
-            { icon: Youtube,     label: 'YouTube Studio', desc: 'Your results & spy',  route: '/youtube',  grad: 'from-red-500 to-red-600' },
-            { icon: Instagram,   label: 'Reel Insights',  desc: 'Analyze your reels',  route: '/insights', grad: 'from-pink-500 to-orange-500' },
-          ].map(t => (
+          {ALL_TOOLS.map(t => (
             <button key={t.route} onClick={() => navigate(t.route)}
               className="text-left rounded-2xl border border-white/10 bg-white/5 hover:bg-white/10 p-3.5 transition-all">
               <div className={`w-9 h-9 rounded-xl bg-gradient-to-br ${t.grad} flex items-center justify-center mb-2`}>
                 <t.icon className="w-4.5 h-4.5 text-white" />
               </div>
               <p className="text-sm font-bold text-white">{t.label}</p>
-              <p className="text-xs text-white/40">{t.desc}</p>
+              <p className="text-xs text-white/40">
+                {t.route === '/library' && stats.todo ? `${stats.todo} to make · ${stats.made} to post` : t.desc}
+              </p>
             </button>
           ))}
-        </div>
-
-        {/* More tools */}
-        <div className="rounded-2xl border border-white/10 bg-white/5 overflow-hidden">
-          <button onClick={() => setMore(m => !m)} className="w-full p-3.5 flex items-center justify-between text-sm font-semibold text-white/60">
-            More tools
-            {more ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-          </button>
-          {more && (
-            <div className="border-t border-white/5">
-              {MORE_TOOLS.map(t => (
-                <button key={t.route} onClick={() => navigate(t.route)}
-                  className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-white/5 text-left">
-                  <t.icon className="w-4 h-4 text-white/40" />
-                  <span className="text-sm text-white/80 flex-1">{t.label}</span>
-                  <span className="text-xs text-white/30">{t.desc}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       </div>
 

@@ -67,16 +67,74 @@ async function callGemini(apiKey, model, system, userMessage, maxTokens) {
 
 // ─── Unified caller ────────────────────────────────────────────────────────
 
-export async function callAI(system, userMessage, maxTokens = 4096) {
-  const { providerId, modelId, apiKey } = getSettings();
-  if (!apiKey) throw new Error('No API key set. Click the ⚙ Settings button to add one.');
-  const provider = PROVIDERS[providerId];
-  if (!provider) throw new Error(`Unknown provider: ${providerId}`);
-
+async function callWith(provider, modelId, apiKey, system, userMessage, maxTokens) {
   if (provider.type === 'anthropic') return callAnthropic(apiKey, modelId, system, userMessage, maxTokens);
   if (provider.type === 'gemini') return callGemini(apiKey, modelId, system, userMessage, maxTokens);
   if (provider.type === 'openai-compat') return callOpenAICompat(provider, modelId, apiKey, system, userMessage, maxTokens);
   throw new Error(`Unknown provider type: ${provider.type}`);
+}
+
+// Providers retire models all the time ("model X does not exist / has been
+// decommissioned"). When that happens, ask the provider which models it has
+// right now, pick the best text model, remember it, and retry.
+const MODEL_GONE = /does not exist|not exist|model_not_found|decommission|deprecated|no longer (available|supported)|not found|not supported|unknown model|invalid model|no endpoints found/i;
+
+const NOT_TEXT = /whisper|tts|guard|embed|audio|vision|image|imagen|veo|playai|orpheus|transcribe|moderation|realtime|search|live|aqa|learnlm|gemma-3n|compound|distil|instruct-only/i;
+
+function rankModel(id) {
+  const order = [/gpt-oss-120b/, /llama-4-maverick/, /70b/, /llama-4/, /qwen3?-?32b|qwen/, /kimi/, /gpt-oss/, /llama/,
+    /2\.5-flash(?!-lite)/, /flash(?!-lite)/, /flash/, /pro/];
+  const i = order.findIndex(r => r.test(id));
+  return i === -1 ? order.length : i;
+}
+
+async function discoverModel(provider, apiKey, oldModel) {
+  if (provider.type === 'gemini') {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}&pageSize=200`);
+    const data = await res.json().catch(() => ({}));
+    const ids = (data.models || [])
+      .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+      .map(m => m.name.replace(/^models\//, ''))
+      .filter(id => id.startsWith('gemini') && !NOT_TEXT.test(id) && !/exp|preview|thinking|tuning/.test(id));
+    ids.sort((a, b) => rankModel(a) - rankModel(b) || b.localeCompare(a, undefined, { numeric: true }));
+    return ids[0] || null;
+  }
+  if (provider.type === 'anthropic') {
+    const res = await fetch('https://api.anthropic.com/v1/models?limit=100', {
+      headers: { 'x-api-key': apiKey, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    });
+    const ids = ((await res.json().catch(() => ({}))).data || []).map(m => m.id); // newest first
+    const family = ['haiku', 'sonnet', 'opus'].find(f => String(oldModel).includes(f));
+    return ids.find(id => family && id.includes(family)) || ids[0] || null;
+  }
+  const res = await fetch(provider.baseUrl.replace(/\/chat\/completions$/, '/models'), {
+    headers: { Authorization: `Bearer ${apiKey}`, ...(provider.extraHeaders || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  let models = (data.data || []).filter(m => m.active !== false && !NOT_TEXT.test(m.id));
+  if (provider.id === 'openrouter') models = models.filter(m => m.id.endsWith(':free'));
+  const ids = models.map(m => m.id);
+  ids.sort((a, b) => rankModel(a) - rankModel(b) || b.localeCompare(a, undefined, { numeric: true }));
+  return ids[0] || null;
+}
+
+export async function callAI(system, userMessage, maxTokens = 4096) {
+  const { providerId, modelId, apiKey } = getSettings();
+  if (!apiKey) throw new Error('No API key set. Tap the 🔑 key button on the Today screen to add one.');
+  const provider = PROVIDERS[providerId];
+  if (!provider) throw new Error(`Unknown provider: ${providerId}`);
+
+  try {
+    return await callWith(provider, modelId, apiKey, system, userMessage, maxTokens);
+  } catch (e) {
+    if (!MODEL_GONE.test(e.message || '')) throw e;
+    const next = await discoverModel(provider, apiKey, modelId).catch(() => null);
+    if (!next || next === modelId) {
+      throw new Error(`${provider.name} retired the model "${modelId}". Open 🔑 settings and pick another model.`);
+    }
+    localStorage.setItem('ai_model', next); // remember the working one
+    return callWith(provider, next, apiKey, system, userMessage, maxTokens);
+  }
 }
 
 // ─── Public API ────────────────────────────────────────────────────────────
