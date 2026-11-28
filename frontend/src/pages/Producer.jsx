@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Radar, Loader2, Sparkles, ExternalLink, AlertCircle,
   RefreshCw, Flame, Eye, Users, ChevronLeft, Youtube, Library as LibraryIcon,
-  BookmarkPlus, Check, Layers, Target,
+  BookmarkPlus, Check, Layers, Target, Film,
 } from 'lucide-react';
 import { getYtKey, detectTrends, searchVideos } from '../services/youtube.js';
 import { generateKit, generateBatch, saveKit, getStats, getMoodPreference, rankTrendsForMe, getInsights } from '../services/kits.js';
@@ -81,10 +81,10 @@ function KitView({ trend, onBack }) {
   const [kit, setKit] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState(null);      // saved record
 
   const gen = async () => {
-    setLoading(true); setError(''); setSaved(false);
+    setLoading(true); setError(''); setSaved(null);
     try {
       setKit(await generateKit(trend));
     } catch (e) { setError(e.message); }
@@ -93,7 +93,11 @@ function KitView({ trend, onBack }) {
 
   useEffect(() => { gen(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
-  const save = () => { saveKit({ trend, kit }); setSaved(true); };
+  const save = () => { if (!saved) setSaved(saveKit({ trend, kit })); };
+  const makeVideo = () => {
+    const rec = saved || saveKit({ trend, kit });
+    navigate(`/make/${rec.id}`);
+  };
 
   if (loading) {
     return (
@@ -124,8 +128,13 @@ function KitView({ trend, onBack }) {
         <p className="text-xs text-white/50 mt-1">{trend.creators} creators · {num(trend.totalViews)} views this week · your angle: <span className="text-white/80">{kit.angle}</span></p>
       </div>
 
+      <button onClick={makeVideo}
+        className="w-full py-3 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 bg-gradient-to-r from-orange-500 to-pink-600 text-white shadow-lg shadow-pink-500/20">
+        <Film className="w-4 h-4" /> Make AI video from this kit
+      </button>
+
       <div className="flex gap-2">
-        <button onClick={save} disabled={saved}
+        <button onClick={save} disabled={!!saved}
           className={`flex-1 py-2.5 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 transition-all ${saved ? 'bg-green-500/15 border border-green-500/30 text-green-300' : 'btn-primary'}`}>
           {saved ? <><Check className="w-4 h-4" /> Saved to My Content</> : <><BookmarkPlus className="w-4 h-4" /> Save this kit</>}
         </button>
@@ -328,7 +337,7 @@ export default function Producer() {
 
             {!hasValidKey() && (
               <p className="text-xs text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">
-                ⚠ Set your AI key (⚙ on Home) too — it writes the kit after you pick a trend.
+                ⚠ Set your AI key (🔑 on the Today screen) too — it writes the kit after you pick a trend.
               </p>
             )}
             {error && <p className="text-xs text-red-400 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{error}</p>}

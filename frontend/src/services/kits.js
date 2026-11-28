@@ -35,6 +35,10 @@ export function saveKit({ trend, kit }) {
   return record;
 }
 
+export function getKit(id) {
+  return read().find(k => k.id === id) || null;
+}
+
 export function isSaved(song) {
   return read().some(k => k.song === song);
 }

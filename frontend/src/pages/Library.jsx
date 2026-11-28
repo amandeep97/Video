@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Library as LibraryIcon, Flame, Trash2, ChevronDown, ChevronUp,
-  Scissors, Send, CheckCircle2, Radar, Circle, BarChart3, TrendingUp,
+  Scissors, Send, CheckCircle2, Radar, Circle, BarChart3, TrendingUp, Film,
 } from 'lucide-react';
 import KitDetail from '../components/KitDetail.jsx';
+import { deleteVideo } from '../services/videoStore.js';
 import { getKits, setStatus, deleteKit, getStats, logResults, getInsights, STATUS } from '../services/kits.js';
 
 const FILTERS = [
@@ -50,11 +51,12 @@ function ResultsForm({ rec, onDone }) {
 }
 
 function KitCard({ rec, onChange }) {
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [logging, setLogging] = useState(false);
 
   const move = (status) => { setStatus(rec.id, status); onChange(); };
-  const remove = () => { deleteKit(rec.id); onChange(); };
+  const remove = () => { deleteKit(rec.id); deleteVideo(rec.id); onChange(); };
 
   return (
     <div className="rounded-2xl border border-white/10 bg-white/5 overflow-hidden">
@@ -76,16 +78,28 @@ function KitCard({ rec, onChange }) {
 
         <div className="flex flex-wrap gap-1.5 pt-0.5">
           {rec.status === STATUS.TODO && (
-            <button onClick={() => move(STATUS.MADE)}
-              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/25 transition-all flex items-center gap-1.5">
-              <Scissors className="w-3.5 h-3.5" /> Mark made
-            </button>
+            <>
+              <button onClick={() => navigate(`/make/${rec.id}`)}
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-gradient-to-r from-orange-500/25 to-pink-500/25 border border-pink-500/40 text-white hover:from-orange-500/35 hover:to-pink-500/35 transition-all flex items-center gap-1.5">
+                <Film className="w-3.5 h-3.5" /> Make AI video
+              </button>
+              <button onClick={() => move(STATUS.MADE)} title="Made it in another app"
+                className="text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-white/50 hover:text-white transition-all flex items-center gap-1.5">
+                <Scissors className="w-3.5 h-3.5" /> Mark made
+              </button>
+            </>
           )}
           {rec.status === STATUS.MADE && (
-            <button onClick={() => move(STATUS.POSTED)}
-              className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-green-500/15 border border-green-500/30 text-green-300 hover:bg-green-500/25 transition-all flex items-center gap-1.5">
-              <Send className="w-3.5 h-3.5" /> Mark posted
-            </button>
+            <>
+              <button onClick={() => navigate(`/make/${rec.id}`)}
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-green-500/15 border border-green-500/30 text-green-300 hover:bg-green-500/25 transition-all flex items-center gap-1.5">
+                <Send className="w-3.5 h-3.5" /> Post
+              </button>
+              <button onClick={() => move(STATUS.POSTED)}
+                className="text-xs px-3 py-1.5 rounded-lg bg-white/5 border border-white/10 text-white/50 hover:text-white transition-all flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5" /> Mark posted
+              </button>
+            </>
           )}
           {rec.status === STATUS.POSTED && (
             <button onClick={() => setLogging(l => !l)}

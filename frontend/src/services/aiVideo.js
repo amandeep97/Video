@@ -1,0 +1,268 @@
+// Kit → finished vertical AI video, entirely in the browser and free:
+//   1. AI writes one image prompt per overlay line (falls back to footage terms)
+//   2. Free AI images (no key) for each scene
+//   3. Canvas animation — slow zoom/pan, crossfades, mood grade, Gurmukhi lines
+//   4. Your song mixed in, recorded with MediaRecorder (MP4 on iPhone)
+
+import { callAI, hasValidKey } from './api.js';
+
+export const W = 720;
+export const H = 1280;
+const FPS = 30;
+const XFADE = 0.6; // seconds of crossfade between scenes
+
+const MOOD_LOOK = {
+  sad:        { prompt: 'cold blue night tones, lonely, soft rain light, melancholic', tint: 'rgba(15,25,60,0.28)' },
+  love:       { prompt: 'warm golden hour glow, soft romantic light, dreamy bokeh',   tint: 'rgba(90,30,40,0.18)' },
+  attitude:   { prompt: 'high contrast, dramatic shadows, gritty, bold',              tint: 'rgba(0,0,0,0.25)' },
+  devotional: { prompt: 'soft divine golden light, peaceful, serene',                 tint: 'rgba(80,60,10,0.15)' },
+  funny:      { prompt: 'bright, colourful, playful, daylight',                       tint: 'rgba(0,0,0,0)' },
+};
+
+export function lookFor(mood) {
+  const m = String(mood || '').toLowerCase();
+  return MOOD_LOOK[Object.keys(MOOD_LOOK).find(k => m.includes(k))] || MOOD_LOOK.sad;
+}
+
+// ── 1. scene prompts ────────────────────────────────────────────────────────
+export async function writeScenePrompts(kit) {
+  const lines = (kit.overlays || []).slice(0, 6);
+  const fallback = lines.map((_, i) => (kit.footage || [])[i % Math.max(1, (kit.footage || []).length)] || 'lonely boy looking at phone at night');
+
+  if (!hasValidKey()) return fallback;
+  try {
+    const out = await callAI(
+      'You write prompts for an AI image generator. Respond with valid JSON only.',
+      `Write one image prompt per line for a vertical Punjabi song-status video. Mood: ${kit.mood}. Angle: ${kit.angle || ''}.
+Lines (in order):
+${lines.map((o, i) => `${i + 1}. ${o.translit || o.pa}`).join('\n')}
+
+Rules: each prompt is one concrete, cinematic, photorealistic scene that SHOWS the line's micro-moment (a phone screen glow in a dark room, an empty chair at a dhaba, a bike parked outside a college gate…). Punjabi/Indian everyday setting. People seen from behind, in silhouette or partly out of frame — never a clear face. Never any text, letters, words or screens with readable text. 15-30 words each.
+Return ONLY: {"scenes": ["prompt 1", "prompt 2", ...]} with exactly ${lines.length} prompts.`,
+      1200,
+    );
+    const m = out.match(/\{[\s\S]*\}/);
+    const scenes = m ? JSON.parse(m[0]).scenes : null;
+    if (Array.isArray(scenes) && scenes.length >= lines.length) return scenes.slice(0, lines.length);
+  } catch { /* fall through */ }
+  return fallback;
+}
+
+// ── 2. free AI images ───────────────────────────────────────────────────────
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image failed to load'));
+    img.src = src;
+  });
+}
+
+export async function makeSceneImage(prompt, mood, seed) {
+  const full = `${prompt}, ${lookFor(mood).prompt}, cinematic vertical photo, 35mm film still, shallow depth of field, no text, no letters, no watermark`;
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(full)}?width=${W}&height=${H}&nologo=true&seed=${seed}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 70000);
+    try {
+      const res = await fetch(attempt ? url.replace(`seed=${seed}`, `seed=${seed + 991}`) : url, { signal: ctrl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (!blob.type.startsWith('image/')) throw new Error('not an image');
+      return await loadImage(URL.createObjectURL(blob)); // blob URL keeps the canvas untainted
+    } catch {
+      if (attempt === 1) return null;
+      await new Promise(r => setTimeout(r, 3000));
+    } finally { clearTimeout(timer); }
+  }
+  return null;
+}
+
+// ── 3. drawing ──────────────────────────────────────────────────────────────
+const FONT = "'Noto Sans Gurmukhi', 'Gurmukhi MN', 'Mukta Mahee', sans-serif";
+
+export async function ensureFonts() {
+  try {
+    await Promise.all([
+      document.fonts.load(`700 52px 'Noto Sans Gurmukhi'`, 'ਪੰਜਾਬੀ'),
+      document.fonts.load(`500 26px 'Noto Sans Gurmukhi'`, 'abc'),
+    ]);
+  } catch { /* system font fallback */ }
+}
+
+function drawCover(ctx, img, scale, dx, dy) {
+  const r = Math.max(W / img.width, H / img.height) * scale;
+  const w = img.width * r, h = img.height * r;
+  ctx.drawImage(img, (W - w) / 2 + dx, (H - h) / 2 + dy, w, h);
+}
+
+function drawFallbackBg(ctx, i) {
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  const hues = [230, 260, 200, 280, 210, 250];
+  g.addColorStop(0, `hsl(${hues[i % 6]},45%,18%)`);
+  g.addColorStop(1, `hsl(${hues[i % 6] + 30},50%,6%)`);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+
+function wrap(ctx, text, maxW) {
+  const words = String(text || '').split(/\s+/);
+  const lines = []; let cur = '';
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawScene(ctx, img, i, p, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const zoomIn = i % 2 === 0;
+  const scale = zoomIn ? 1.04 + 0.12 * p : 1.16 - 0.12 * p;
+  const dx = (i % 3 === 0 ? 1 : i % 3 === 1 ? -1 : 0) * 26 * (p - 0.5);
+  const dy = (i % 2 ? 1 : -1) * 18 * (p - 0.5);
+  if (img) drawCover(ctx, img, scale, dx, dy); else drawFallbackBg(ctx, i);
+  ctx.restore();
+}
+
+function drawText(ctx, line, local, opts) {
+  if (!line) return;
+  const a = Math.min(1, local / 0.35);
+  const rise = (1 - a) * 22;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `700 52px ${FONT}`;
+  const lines = wrap(ctx, line.pa, W - 110);
+  const lh = 74;
+  const top = H * 0.66 - ((lines.length - 1) * lh) / 2 + rise;
+  ctx.shadowColor = 'rgba(0,0,0,0.85)';
+  ctx.shadowBlur = 18;
+  ctx.fillStyle = '#ffffff';
+  lines.forEach((l, k) => ctx.fillText(l, W / 2, top + k * lh));
+  if (opts.translit && line.translit) {
+    ctx.font = `500 26px ${FONT}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.75)';
+    wrap(ctx, line.translit, W - 140).forEach((l, k) =>
+      ctx.fillText(l, W / 2, top + lines.length * lh + 6 + k * 36));
+  }
+  ctx.restore();
+}
+
+// Draw the whole video at time t (seconds).
+export function drawFrame(ctx, t, { images, lines, total, mood, translit, handle }) {
+  const n = Math.max(1, lines.length);
+  const d = total / n;
+  const i = Math.min(n - 1, Math.floor(t / d));
+  const local = t - i * d;
+
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  drawScene(ctx, images[i], i, (local + XFADE) / (d + XFADE), 1);
+  if (i < n - 1 && local > d - XFADE) {
+    const k = (local - (d - XFADE)) / XFADE;
+    drawScene(ctx, images[i + 1], i + 1, (k * XFADE) / (d + XFADE), k);
+  }
+
+  // Mood grade + legibility gradient + vignette
+  ctx.fillStyle = lookFor(mood).tint; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createLinearGradient(0, H * 0.4, 0, H);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.7)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const v = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.75);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.45)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+
+  // Text — crossfades with the scene change
+  if (i < n - 1 && local > d - XFADE) {
+    const k = (local - (d - XFADE)) / XFADE;
+    ctx.save(); ctx.globalAlpha = 1 - k; drawText(ctx, lines[i], 1, { translit }); ctx.restore();
+  } else {
+    drawText(ctx, lines[i], i === 0 ? local + 0.35 : local, { translit }); // first line visible from frame 1
+  }
+
+  if (handle) {
+    ctx.save();
+    ctx.font = `600 24px ${FONT}`; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.shadowColor = 'rgba(0,0,0,0.8)'; ctx.shadowBlur = 8;
+    ctx.fillText(handle.startsWith('@') ? handle : `@${handle}`, W / 2, 90);
+    ctx.restore();
+  }
+}
+
+// ── 4. record ───────────────────────────────────────────────────────────────
+function pickMime() {
+  const types = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  return types.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+}
+
+export function canRecord() {
+  return !!(window.MediaRecorder && HTMLCanvasElement.prototype.captureStream);
+}
+
+// Must be called from a tap: creates the AudioContext synchronously so iOS allows sound.
+export function prepareAudio() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const ac = new Ctx();
+  ac.resume?.();
+  return ac;
+}
+
+export async function recordVideo(canvas, scene, { audioCtx, songFile, songStart = 0, onProgress }) {
+  const ctx = canvas.getContext('2d');
+  const stream = canvas.captureStream(FPS);
+
+  let src = null, gain = null;
+  if (songFile && audioCtx) {
+    const buf = await audioCtx.decodeAudioData(await songFile.arrayBuffer());
+    const dest = audioCtx.createMediaStreamDestination();
+    src = audioCtx.createBufferSource();
+    src.buffer = buf;
+    gain = audioCtx.createGain();
+    src.connect(gain); gain.connect(dest); gain.connect(audioCtx.destination);
+    dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+  }
+
+  const mimeType = pickMime();
+  const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 5_000_000 });
+  const chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const stopped = new Promise(r => { rec.onstop = r; });
+
+  drawFrame(ctx, 0, scene);
+  rec.start(250);
+  if (src) {
+    const now = audioCtx.currentTime;
+    gain.gain.setValueAtTime(1, now);
+    gain.gain.setValueAtTime(1, now + scene.total - 0.9);
+    gain.gain.linearRampToValueAtTime(0, now + scene.total);
+    src.start(now, Math.max(0, Math.min(songStart, src.buffer.duration - 1)));
+  }
+
+  const t0 = performance.now();
+  await new Promise(resolve => {
+    const tick = () => {
+      const t = (performance.now() - t0) / 1000;
+      if (t >= scene.total) { drawFrame(ctx, scene.total - 0.001, scene); resolve(); return; }
+      drawFrame(ctx, t, scene);
+      onProgress?.(t / scene.total);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+
+  rec.stop();
+  await stopped;
+  try { src?.stop(); } catch {}
+  stream.getTracks().forEach(t => t.stop());
+  const type = (mimeType || chunks[0]?.type || 'video/webm').split(';')[0];
+  return new Blob(chunks, { type });
+}

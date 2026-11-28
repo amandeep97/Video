@@ -12,11 +12,15 @@ import InstaInsights from './pages/InstaInsights.jsx';
 import YouTubeStudio from './pages/YouTubeStudio.jsx';
 import Producer from './pages/Producer.jsx';
 import Library from './pages/Library.jsx';
+import Today from './pages/Today.jsx';
+import Make from './pages/Make.jsx';
 
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<Home />} />
+      <Route path="/" element={<Today />} />
+      <Route path="/classic" element={<Home />} />
+      <Route path="/make/:id" element={<Make />} />
       <Route path="/create" element={<Creator />} />
       <Route path="/viral" element={<AlgorithmCracker />} />
       <Route path="/trends" element={<TrendIntelligence />} />
