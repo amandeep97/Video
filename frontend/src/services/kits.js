@@ -66,6 +66,47 @@ export function logResults(id, { views, saves }) {
   });
 }
 
+// ── mood vocabulary ─────────────────────────────────────────────────────────
+// The AI names moods freely ("Heartbreak", "romantic"…). Fold synonyms into a
+// few lanes so results for the same feeling are counted together.
+const MOOD_ALIASES = {
+  sad: ['sad', 'heartbreak', 'breakup', 'pain', 'emotional', 'lonely', 'nostalgic', 'nostalgia', 'melancholy', 'dard', 'bewafa', 'judai', 'yaad'],
+  love: ['love', 'romantic', 'romance', 'pyaar', 'pyar', 'ishq', 'mohabbat', 'couple'],
+  attitude: ['attitude', 'swag', 'gangster', 'boss', 'savage', 'confidence', 'confident', 'motivational', 'motivation'],
+  devotional: ['devotional', 'spiritual', 'waheguru', 'gurbani', 'shabad', 'bhakti', 'religious'],
+  funny: ['funny', 'comedy', 'meme', 'humour', 'humor'],
+};
+
+export function normalizeMood(raw) {
+  const m = String(raw || '').toLowerCase().trim();
+  if (!m) return 'unknown';
+  for (const [lane, words] of Object.entries(MOOD_ALIASES)) {
+    if (words.some(w => m === w || m.includes(w))) return lane;
+  }
+  return m.split(/\s+/)[0];
+}
+
+// Best guess at a trend's mood from its song name + video titles, before any
+// kit is written. Returns null when the titles give no clue.
+const TITLE_HINTS = {
+  sad: [...MOOD_ALIASES.sad, 'broken', 'alone', 'dukh', 'ਦੁੱਖ', 'ਯਾਦ', 'ਦਰਦ', 'cry', 'tears'],
+  love: [...MOOD_ALIASES.love, 'ਪਿਆਰ', 'ਇਸ਼ਕ', 'jaan', 'sajna', 'mahi'],
+  attitude: [...MOOD_ALIASES.attitude, 'att', 'jatt', 'ਜੱਟ'],
+  devotional: [...MOOD_ALIASES.devotional, 'ਵਾਹਿਗੁਰੂ', 'baba', 'mata'],
+  funny: MOOD_ALIASES.funny,
+};
+
+export function guessTrendMood(trend) {
+  const text = [trend?.song, ...(trend?.videos || []).map(v => v.title)].join(' ').toLowerCase();
+  const words = new Set(text.split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  let best = null, bestHits = 0;
+  for (const [lane, hints] of Object.entries(TITLE_HINTS)) {
+    const hits = hints.filter(h => words.has(h)).length;
+    if (hits > bestHits) { best = lane; bestHits = hits; }
+  }
+  return best;
+}
+
 // What is actually working for THIS creator — grouped by the kit's mood.
 // Needs a few logged posts before it says anything, so it doesn't draw
 // confident conclusions from one lucky reel.
@@ -77,7 +118,7 @@ export function getInsights() {
 
   const byMood = new Map();
   for (const k of logged) {
-    const mood = (k.kit?.mood || 'unknown').toLowerCase();
+    const mood = normalizeMood(k.kit?.mood);
     if (!byMood.has(mood)) byMood.set(mood, []);
     byMood.get(mood).push(k);
   }
@@ -106,9 +147,51 @@ export function getInsights() {
     // Only call a mood a winner when there is more than one to compare and
     // the gap is real, not noise.
     verdict: groups.length > 1 && groups[0].avgViews >= groups[groups.length - 1].avgViews * 1.5
-      ? { mood: groups[0].mood, weakest: groups[groups.length - 1].mood }
+      ? {
+          mood: groups[0].mood,
+          weakest: groups[groups.length - 1].mood,
+          lift: groups[0].avgViews / Math.max(1, groups[groups.length - 1].avgViews),
+        }
       : null,
   };
+}
+
+// The personalisation the Producer acts on. Only exists once getInsights has
+// a real verdict, so picks never shift on thin or noisy data.
+export function getMoodPreference() {
+  const ins = getInsights();
+  if (!ins.ready || !ins.verdict) return null;
+  const { mood, weakest, lift } = ins.verdict;
+  const top = ins.groups[0];
+  const low = ins.groups[ins.groups.length - 1];
+  return {
+    best: mood,
+    weak: weakest,
+    lift: Math.round(lift * 10) / 10,
+    bestAvg: top.avgViews,
+    weakAvg: low.avgViews,
+    logged: ins.logged,
+  };
+}
+
+// Reorder trends so ones in the creator's best mood move up two places and
+// ones in their weakest mood move down two. Trend strength still matters —
+// a huge wave in a weaker mood isn't buried under a tiny one.
+export function rankTrendsForMe(trends, pref = getMoodPreference()) {
+  const tagged = trends.map((t, i) => {
+    const mood = guessTrendMood(t);
+    const fit = !pref || !mood ? null : mood === pref.best ? 'best' : mood === pref.weak ? 'weak' : null;
+    return { ...t, guessedMood: mood, fit, _score: i + (fit === 'best' ? -2.5 : fit === 'weak' ? 2.5 : 0), _i: i };
+  });
+  return tagged
+    .sort((a, b) => a._score - b._score || a._i - b._i)
+    .map(({ _score, _i, ...t }) => t);
+}
+
+function preferenceNote(pref) {
+  if (!pref) return '';
+  return `What works for THIS creator (from their own logged reels): "${pref.best}" posts average ${pref.bestAvg.toLocaleString()} views, ${pref.lift}x their "${pref.weak}" posts (${pref.weakAvg.toLocaleString()}).
+If this song honestly fits the "${pref.best}" lane, lean into it fully. If it doesn't, stay true to the song's real mood — never force a mood the song doesn't have — but pick the angle closest to what this audience responds to.`;
 }
 
 // ── streak ──────────────────────────────────────────────────────────────────
@@ -146,12 +229,13 @@ export function getStats() {
 const KIT_SYSTEM = `You write viral Punjabi song-status video kits. You specialise in micro-moment specificity — the tiny exact behaviours that make someone stop scrolling and think "this is literally me." You know "ਤੇਰੀ ਯਾਦ" gets ignored but "'ਕਿਵੇਂ ਹੋ?' — 14 ਵਾਰ type ਕੀਤਾ, 14 ਵਾਰ delete" gets screenshotted and shared. BANNED phrases: ਤੇਰੀ ਯਾਦ, dil toot gaya, missing you, yaad aa raha, ਦਿਲ ਟੁੱਟਿਆ, broken heart, tenu bhulna.
 Respond with valid JSON only — no markdown, no code fences.`;
 
-function kitPrompt(trend, variantNote = '') {
+function kitPrompt(trend, variantNote = '', pref = getMoodPreference()) {
   const sample = (trend.videos || []).map(v => v.title).join(' | ');
   return `A song is trending on YouTube Shorts RIGHT NOW: ${trend.creators} different creators remade it this week for ${(trend.totalViews || 0).toLocaleString()} combined views.
 Song (from the top video title): "${trend.song}"
 ${sample ? `Sample titles of the winning versions: ${sample}` : ''}
 ${variantNote}
+${preferenceNote(pref)}
 
 Create my own version's complete kit. Return ONLY this JSON:
 {

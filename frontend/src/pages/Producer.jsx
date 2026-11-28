@@ -3,10 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Radar, Loader2, Sparkles, ExternalLink, AlertCircle,
   RefreshCw, Flame, Eye, Users, ChevronLeft, Youtube, Library as LibraryIcon,
-  BookmarkPlus, Check, Layers,
+  BookmarkPlus, Check, Layers, Target,
 } from 'lucide-react';
 import { getYtKey, detectTrends, searchVideos } from '../services/youtube.js';
-import { generateKit, generateBatch, saveKit, getStats } from '../services/kits.js';
+import { generateKit, generateBatch, saveKit, getStats, getMoodPreference, rankTrendsForMe, getInsights } from '../services/kits.js';
 import { hasValidKey } from '../services/api.js';
 import KitDetail from '../components/KitDetail.jsx';
 
@@ -34,6 +34,16 @@ function TrendCard({ trend, rank, onMake, onBatch }) {
         </div>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-white leading-snug">{trend.song}</p>
+          {trend.fit === 'best' && (
+            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-green-500/15 border border-green-500/30 text-green-300">
+              <Target className="w-3 h-3" /> Your best mood · {trend.guessedMood}
+            </span>
+          )}
+          {trend.fit === 'weak' && (
+            <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-white/40">
+              {trend.guessedMood} · weaker for you
+            </span>
+          )}
           <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-white/50">
             <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" /><b className="text-white">{trend.creators}</b> creators remaking it</span>
             <span className="flex items-center gap-1"><Eye className="w-3.5 h-3.5" /><b className="text-white">{num(trend.totalViews)}</b> views this week</span>
@@ -208,12 +218,14 @@ export default function Producer() {
   const [active, setActive] = useState(null);   // { trend, mode: 'one' | 'week' }
   const ytKey = getYtKey();
   const stats = getStats();
+  const pref = getMoodPreference();
+  const insights = getInsights();
 
   const scan = async () => {
     setScanning(true); setError(''); setTrends([]); setFallback([]);
     try {
       const found = await detectTrends(ytKey, SCAN_QUERIES, { days: 7, relevanceLanguage: 'pa' });
-      setTrends(found);
+      setTrends(rankTrendsForMe(found));
       if (!found.length) {
         const publishedAfter = new Date(Date.now() - 7 * 86400000).toISOString();
         const top = await searchVideos('punjabi sad song status', ytKey, { shortsOnly: true, max: 8, publishedAfter, relevanceLanguage: 'pa' });
@@ -296,6 +308,23 @@ export default function Producer() {
                 <ChevronLeft className="w-4 h-4 text-white/30 rotate-180" />
               </button>
             )}
+
+            {pref ? (
+              <div className="rounded-2xl border border-green-500/20 bg-green-500/5 p-3 flex gap-2.5 items-start">
+                <Target className="w-4 h-4 text-green-400 flex-shrink-0 mt-0.5" />
+                <p className="text-xs text-white/60 leading-snug">
+                  <b className="text-green-300">Picked for you:</b> your <b className="text-white capitalize">{pref.best}</b> reels get{' '}
+                  <b className="text-white">{pref.lift}×</b> the views of your <span className="capitalize">{pref.weak}</span> ones, so {pref.best} trends are moved up and kits lean that way.
+                  <span className="text-white/30"> Based on {pref.logged} logged posts.</span>
+                </p>
+              </div>
+            ) : stats.posted > 0 ? (
+              <p className="text-xs text-white/40 bg-white/5 border border-white/10 rounded-xl p-3">
+                {insights.ready
+                  ? 'Your moods are performing about the same so far — picks will personalise once one clearly wins.'
+                  : `Log results on ${insights.need} more posted ${insights.need === 1 ? 'reel' : 'reels'} in My Content and these picks will start favouring the moods that work for you.`}
+              </p>
+            ) : null}
 
             {!hasValidKey() && (
               <p className="text-xs text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-xl p-3">
