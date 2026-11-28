@@ -127,6 +127,8 @@ export default function Make() {
   const [phase, setPhase] = useState('idle');     // idle | scenes | ready | recording | done
   const [prompts, setPrompts] = useState([]);
   const [images, setImages] = useState([]);       // Image | null | undefined (loading)
+  const [picCount, setPicCount] = useState(3);    // 3 = fast, 6 = one per line
+  const stopRef = useRef(false);
   const [loaded, setLoaded] = useState(0);
   const [length, setLength] = useState(20);
   const [song, setSong] = useState(null);
@@ -176,7 +178,8 @@ export default function Make() {
 
   const loadOne = async (i, prompt, seedBase) => {
     let img = await makeSceneImage(prompt, kit.mood, seedBase + i * 37,
-      secs => setWaitMsg(`Free image service is busy — waiting ${secs}s, then trying scene ${i + 1} again…`));
+      secs => setWaitMsg(`Free image service is busy — waiting ${secs}s, then trying picture ${i + 1} again… (or tap "Make video now")`),
+      { noWait: hasStockBackup() });
     if (!img) img = await stockSceneImage((kit.footage || [])[i % Math.max(1, (kit.footage || []).length)]);
     setWaitMsg('');
     setImages(prev => { const n = [...prev]; n[i] = img; return n; });
@@ -186,7 +189,9 @@ export default function Make() {
 
   // One at a time with a short pause — the free service rejects bursts.
   const loadSequential = async (items, seedBase) => {
+    stopRef.current = false;
     for (let k = 0; k < items.length; k++) {
+      if (stopRef.current) break;
       const [i, p] = items[k];
       await loadOne(i, p, seedBase);
       if (k < items.length - 1) await new Promise(r => setTimeout(r, 1500));
@@ -200,17 +205,19 @@ export default function Make() {
     setImages(prev => prev.map(img => (img === null ? undefined : img)));
     setLoaded(x => x - failed.length);
     await loadSequential(failed.map(i => [i, prompts[i]]), Math.floor(Math.random() * 100000));
-    setPhase('ready');
+    setPhase(ph => (ph === 'scenes' ? 'ready' : ph));
   };
 
   const createScenes = async () => {
     setError(''); setBlob(null); setPhase('scenes'); setLoaded(0);
-    setImages(new Array(lines.length).fill(undefined));
+    setImages(new Array(picCount).fill(undefined));
     await ensureFonts();
-    const ps = await writeScenePrompts(kit);
+    const perLine = await writeScenePrompts(kit);
+    // One prompt per picture, taken from the first line each picture covers.
+    const ps = Array.from({ length: picCount }, (_, j) => perLine[Math.floor((j * perLine.length) / picCount)] || perLine[0]);
     setPrompts(ps);
     await loadSequential(ps.map((p, i) => [i, p]), Math.floor(Math.random() * 100000));
-    setPhase('ready');
+    setPhase(ph => (ph === 'scenes' ? 'ready' : ph));
   };
 
   const redo = async (i) => {
@@ -221,6 +228,7 @@ export default function Make() {
   };
 
   const render = async () => {
+    stopRef.current = true; // stop painting more pictures — use what's ready
     if (!canRecord()) { setError('This browser can\'t record video. Open the app in Safari (iPhone) or Chrome.'); return; }
     setError('');
     const audioCtx = song ? prepareAudio() : null; // must happen inside the tap
@@ -256,6 +264,8 @@ export default function Make() {
 
   const busy = phase === 'scenes' || phase === 'recording';
   const missing = images.filter(x => x === null).length;
+  const haveImages = images.filter(Boolean).length;
+  const canMake = phase === 'ready' || (phase === 'scenes' && haveImages > 0);
 
   return (
     <div className="min-h-screen bg-dark-950 bg-grid">
@@ -308,21 +318,32 @@ export default function Make() {
             </button>
           </>
         ) : phase === 'idle' ? (
-          <button onClick={createScenes} className="btn-primary w-full py-3.5 text-sm flex items-center justify-center gap-2">
-            <Wand2 className="w-4 h-4" /> Create AI scenes (free)
-          </button>
+          <div className="space-y-2">
+            <div className="flex gap-1.5">
+              {[{ n: 3, label: '3 pictures', sub: 'Fast · ~1 min' }, { n: 6, label: '6 pictures', sub: 'One per line · slower' }].map(o => (
+                <button key={o.n} onClick={() => setPicCount(o.n)}
+                  className={`flex-1 py-2 rounded-xl border text-center ${picCount === o.n ? 'bg-brand-500/20 border-brand-500/50' : 'bg-white/5 border-white/10'}`}>
+                  <p className={`text-xs font-bold ${picCount === o.n ? 'text-white' : 'text-white/60'}`}>{o.label}</p>
+                  <p className="text-[10px] text-white/40">{o.sub}</p>
+                </button>
+              ))}
+            </div>
+            <button onClick={createScenes} className="btn-primary w-full py-3.5 text-sm flex items-center justify-center gap-2">
+              <Wand2 className="w-4 h-4" /> Create AI scenes (free)
+            </button>
+          </div>
         ) : (
           <>
             {/* Scene strip */}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-xs text-white/40">
-                  {phase === 'scenes' ? `Painting scenes… ${loaded} of ${lines.length}` : 'Scenes — tap one to repaint it'}
+                  {phase === 'scenes' ? `Painting pictures… ${loaded} of ${images.length}` : 'Pictures — tap one to repaint it'}
                 </p>
                 {phase === 'scenes' && <Loader2 className="w-3.5 h-3.5 animate-spin text-white/40" />}
               </div>
-              <div className="grid grid-cols-6 gap-1.5">
-                {lines.map((l, i) => (
+              <div className={`grid gap-1.5 ${images.length <= 3 ? 'grid-cols-3 max-w-[240px]' : 'grid-cols-6'}`}>
+                {images.map((_, i) => (
                   <button key={i} onClick={() => redo(i)} disabled={images[i] === undefined || busy}
                     className="relative rounded-lg overflow-hidden border border-white/10 bg-white/5" style={{ aspectRatio: '9/16' }}>
                     {images[i] ? <img src={images[i].src} alt="" className="w-full h-full object-cover" />
@@ -332,7 +353,7 @@ export default function Make() {
                 ))}
               </div>
               {phase === 'scenes' && (
-                <p className="text-[11px] text-white/40 mt-1.5">{waitMsg || 'Free AI images come one at a time — about 10–20 seconds each.'}</p>
+                <p className="text-[11px] text-white/40 mt-1.5">{waitMsg || 'Free AI images come one at a time. You can tap "Make video now" as soon as one is ready — the others get reused.'}</p>
               )}
               {missing > 0 && phase === 'ready' && (
                 <div className="mt-2 space-y-1.5">
@@ -341,7 +362,7 @@ export default function Make() {
                     <RefreshCw className="w-3.5 h-3.5" /> Retry {missing} failed {missing === 1 ? 'scene' : 'scenes'}
                   </button>
                   <p className="text-[11px] text-white/40 leading-snug">
-                    The free image service is busy right now. Retry in a minute, or make the video anyway — failed scenes get a dark background.
+                    The free image service is busy right now. Retry in a minute, or make the video anyway — the pictures that loaded get reused.
                     {!hasStockBackup() && ' Tip: save a free Pexels key in 🔑 settings on the Today screen and failed scenes use a real stock photo instead.'}
                   </p>
                 </div>
@@ -354,7 +375,7 @@ export default function Make() {
                 <p className="text-xs text-white/40 mb-1.5">Length</p>
                 <div className="flex gap-1.5">
                   {LENGTHS.map(s => (
-                    <button key={s} onClick={() => setLength(s)} disabled={busy}
+                    <button key={s} onClick={() => setLength(s)} disabled={phase === 'recording'}
                       className={`flex-1 py-2 rounded-xl text-xs font-semibold border ${length === s ? 'bg-brand-500/20 border-brand-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>{s}s</button>
                   ))}
                 </div>
@@ -365,13 +386,13 @@ export default function Make() {
                 <label className={`flex items-center gap-2 p-2.5 rounded-xl border border-dashed cursor-pointer ${song ? 'border-green-500/40 bg-green-500/5' : 'border-white/15 bg-black/20'}`}>
                   <Music className={`w-4 h-4 flex-shrink-0 ${song ? 'text-green-400' : 'text-white/40'}`} />
                   <span className="text-xs text-white/70 truncate flex-1">{song ? song.name : 'Choose an audio file (mp3, m4a…)'}</span>
-                  <input type="file" accept="audio/*" className="hidden" disabled={busy}
+                  <input type="file" accept="audio/*" className="hidden" disabled={phase === 'recording'}
                     onChange={e => setSong(e.target.files?.[0] || null)} />
                 </label>
                 {song && (
                   <div className="flex items-center gap-2 mt-2">
                     <span className="text-xs text-white/40">Start the song at</span>
-                    <input type="number" inputMode="numeric" min="0" value={songStart} onChange={e => setSongStart(e.target.value)} disabled={busy}
+                    <input type="number" inputMode="numeric" min="0" value={songStart} onChange={e => setSongStart(e.target.value)} disabled={phase === 'recording'}
                       className="input-field text-sm w-20 py-1.5" />
                     <span className="text-xs text-white/40">seconds (jump to the hook)</span>
                     <button onClick={() => {
@@ -387,20 +408,22 @@ export default function Make() {
               </div>
 
               <div className="flex items-center gap-2">
-                <input value={handle} onChange={e => setHandle(e.target.value)} disabled={busy}
+                <input value={handle} onChange={e => setHandle(e.target.value)} disabled={phase === 'recording'}
                   placeholder="@yourhandle on video (optional)" className="input-field text-sm flex-1 py-2" />
               </div>
               <label className="flex items-center gap-2 text-xs text-white/50">
-                <input type="checkbox" checked={translit} onChange={e => setTranslit(e.target.checked)} disabled={busy} className="accent-brand-500" />
+                <input type="checkbox" checked={translit} onChange={e => setTranslit(e.target.checked)} disabled={phase === 'recording'} className="accent-brand-500" />
                 Also show Roman (transliteration) under each line
               </label>
             </div>
 
-            <button onClick={render} disabled={phase !== 'ready'}
+            <button onClick={render} disabled={!canMake}
               className="btn-primary w-full py-3.5 text-sm flex items-center justify-center gap-2 disabled:opacity-40">
               {phase === 'recording'
                 ? <><Loader2 className="w-4 h-4 animate-spin" /> Recording… keep this screen open</>
-                : <><Film className="w-4 h-4" /> Make the video ({length}s)</>}
+                : phase === 'scenes'
+                  ? <><Film className="w-4 h-4" /> Make video now with {haveImages} {haveImages === 1 ? 'picture' : 'pictures'}</>
+                  : <><Film className="w-4 h-4" /> Make the video ({length}s)</>}
             </button>
             {phase === 'recording' && <p className="text-[11px] text-white/40 text-center">It records in real time — {length} seconds. Don't lock your phone or switch apps.</p>}
           </>

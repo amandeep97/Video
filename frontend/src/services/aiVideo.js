@@ -74,10 +74,11 @@ async function fetchImage(url, headers, timeoutMs = 70000) {
 
 // Free AI image. The free service turns away bursts (HTTP 429), so callers
 // load one at a time and this waits and retries with growing pauses.
-export async function makeSceneImage(prompt, mood, seed, onWait) {
+export async function makeSceneImage(prompt, mood, seed, onWait, { noWait = false } = {}) {
   const full = `${prompt}, ${lookFor(mood).prompt}, cinematic vertical photo, 35mm film still, shallow depth of field, no text, no letters, no watermark`;
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(full)}?width=${W}&height=${H}&nologo=true&seed=${seed}`;
-  const waits = [6000, 12000, 20000];
+  // With a stock-photo backup there's no point sitting in the queue.
+  const waits = noWait ? [] : [6000, 12000, 20000];
   for (let attempt = 0; attempt <= waits.length; attempt++) {
     try {
       return await fetchImage(url);
@@ -184,6 +185,20 @@ function drawText(ctx, line, local, opts) {
   ctx.restore();
 }
 
+// Fewer pictures than lines: each picture covers consecutive lines (with a
+// different camera move each time). Missing pictures borrow the nearest one.
+function imageFor(images, i, n) {
+  const m = images.length;
+  if (!m) return null;
+  const j = Math.min(m - 1, Math.floor((i * m) / n));
+  if (images[j]) return images[j];
+  for (let k = 1; k < m; k++) {
+    if (images[j - k]) return images[j - k];
+    if (images[j + k]) return images[j + k];
+  }
+  return null;
+}
+
 // Draw the whole video at time t (seconds).
 export function drawFrame(ctx, t, { images, lines, total, mood, translit, handle }) {
   const n = Math.max(1, lines.length);
@@ -192,10 +207,10 @@ export function drawFrame(ctx, t, { images, lines, total, mood, translit, handle
   const local = t - i * d;
 
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-  drawScene(ctx, images[i], i, (local + XFADE) / (d + XFADE), 1);
+  drawScene(ctx, imageFor(images, i, n), i, (local + XFADE) / (d + XFADE), 1);
   if (i < n - 1 && local > d - XFADE) {
     const k = (local - (d - XFADE)) / XFADE;
-    drawScene(ctx, images[i + 1], i + 1, (k * XFADE) / (d + XFADE), k);
+    drawScene(ctx, imageFor(images, i + 1, n), i + 1, (k * XFADE) / (d + XFADE), k);
   }
 
   // Mood grade + legibility gradient + vignette
