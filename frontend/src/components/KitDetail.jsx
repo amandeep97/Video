@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Copy, Check } from 'lucide-react';
+import EditPlan from './EditPlan.jsx';
 
 export function CopyLine({ text }) {
   const [c, setC] = useState(false);
@@ -33,6 +34,8 @@ export default function KitDetail({ kit }) {
 
   return (
     <div className="space-y-5">
+      <EditPlan kit={kit} />
+
       <Section title="First frame (stops the scroll)">
         <div className="rounded-xl border border-white/10 bg-black/30 p-3 text-sm text-white/70 leading-relaxed">{kit.firstFrame}</div>
       </Section>
@@ -84,7 +87,7 @@ export default function KitDetail({ kit }) {
 
       <div className="flex gap-2 text-xs text-white/40 bg-white/5 border border-white/10 rounded-xl p-3">
         <span>🎬</span>
-        <span>Build: CapCut → 4 clips → one line per clip → transition on the beat → export. Add the song <b className="text-white/60">inside Instagram/YouTube</b> when posting.</span>
+        <span>Build in VN: follow the <b className="text-white/60">Edit plan</b> at the top — clips in order, one line per part, cut on the beat → export. Or add the song <b className="text-white/60">inside Instagram/YouTube</b> when posting to avoid copyright claims.</span>
       </div>
     </div>
   );

@@ -3,9 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, Radar, Loader2, Sparkles, ExternalLink, AlertCircle,
   RefreshCw, Flame, Eye, Users, ChevronLeft, Youtube, Library as LibraryIcon,
-  BookmarkPlus, Check, Layers, Target, Film,
+  BookmarkPlus, Check, Layers, Target, Film, Clock, Music2, PenLine,
 } from 'lucide-react';
-import { getYtKey, detectTrends, searchVideos } from '../services/youtube.js';
+import { getYtKey, detectTrends, searchVideos, fetchNewPunjabiReleases } from '../services/youtube.js';
 import { generateKit, generateBatch, saveKit, getStats, getMoodPreference, rankTrendsForMe, getInsights } from '../services/kits.js';
 import { hasValidKey } from '../services/api.js';
 import KitDetail from '../components/KitDetail.jsx';
@@ -16,6 +16,12 @@ const SCAN_QUERIES = [
   'punjabi lyrics status',
   'punjabi love status',
 ];
+
+function ago(ts) {
+  if (!ts) return '';
+  const h = Math.max(1, Math.round((Date.now() - ts) / 3600000));
+  return h < 48 ? `${h}h ago` : `${Math.round(h / 24)} days ago`;
+}
 
 function num(n) {
   if (n >= 1e7) return `${(n / 1e7).toFixed(1)} Cr`;
@@ -46,7 +52,8 @@ function TrendCard({ trend, rank, onMake, onBatch }) {
           )}
           <div className="flex flex-wrap gap-x-3 gap-y-1 mt-1 text-xs text-white/50">
             <span className="flex items-center gap-1"><Users className="w-3.5 h-3.5" /><b className="text-white">{trend.creators}</b> creators remaking it</span>
-            <span className="flex items-center gap-1"><Eye className="w-3.5 h-3.5" /><b className="text-white">{num(trend.totalViews)}</b> views this week</span>
+            <span className="flex items-center gap-1"><Eye className="w-3.5 h-3.5" /><b className="text-white">{num(trend.totalViews)}</b> views</span>
+            {trend.newest > 0 && <span className="flex items-center gap-1"><Clock className="w-3.5 h-3.5" />newest remake <b className="text-white">{ago(trend.newest)}</b></span>}
           </div>
         </div>
       </div>
@@ -123,9 +130,9 @@ function KitView({ trend, onBack }) {
       </button>
 
       <div className="rounded-2xl border border-orange-500/20 bg-orange-500/5 p-4">
-        <p className="text-xs text-orange-300/80 font-bold uppercase tracking-widest mb-1">🔥 Riding a live trend</p>
+        <p className="text-xs text-orange-300/80 font-bold uppercase tracking-widest mb-1">{trend.source === 'chart' ? '🆕 Early on a new release' : trend.source === 'manual' ? '📲 Your trend pick' : '🔥 Riding a live trend'}</p>
         <p className="text-sm text-white font-bold">{trend.song}</p>
-        <p className="text-xs text-white/50 mt-1">{trend.creators} creators · {num(trend.totalViews)} views this week · your angle: <span className="text-white/80">{kit.angle}</span></p>
+        <p className="text-xs text-white/50 mt-1">{trend.source === 'manual' ? 'Spotted by you' : trend.source === 'chart' ? `New release · ${num(trend.totalViews)} views` : `${trend.creators} creators · ${num(trend.totalViews)} views`} · your angle: <span className="text-white/80">{kit.angle}</span></p>
       </div>
 
       <button onClick={makeVideo}
@@ -224,6 +231,9 @@ export default function Producer() {
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState('');
   const [scanned, setScanned] = useState(false);
+  const [releases, setReleases] = useState([]);
+  const [windowDays, setWindowDays] = useState(3);
+  const [manual, setManual] = useState('');
   const [active, setActive] = useState(null);   // { trend, mode: 'one' | 'week' }
   const ytKey = getYtKey();
   const stats = getStats();
@@ -231,12 +241,17 @@ export default function Producer() {
   const insights = getInsights();
 
   const scan = async () => {
-    setScanning(true); setError(''); setTrends([]); setFallback([]);
+    setScanning(true); setError(''); setTrends([]); setFallback([]); setReleases([]);
+    fetchNewPunjabiReleases(ytKey).then(setReleases).catch(() => {});
     try {
-      const found = await detectTrends(ytKey, SCAN_QUERIES, { days: 7, relevanceLanguage: 'pa' });
+      // Freshest first: last 72 hours. Widen to a week only if nothing is moving.
+      let found = await detectTrends(ytKey, SCAN_QUERIES, { days: 3, relevanceLanguage: 'pa' });
+      let days = 3;
+      if (found.length < 2) { found = await detectTrends(ytKey, SCAN_QUERIES, { days: 7, relevanceLanguage: 'pa' }); days = 7; }
+      setWindowDays(days);
       setTrends(rankTrendsForMe(found));
       if (!found.length) {
-        const publishedAfter = new Date(Date.now() - 7 * 86400000).toISOString();
+        const publishedAfter = new Date(Date.now() - 3 * 86400000).toISOString();
         const top = await searchVideos('punjabi sad song status', ytKey, { shortsOnly: true, max: 8, publishedAfter, relevanceLanguage: 'pa' });
         setFallback(top.sort((a, b) => b.views - a.views).slice(0, 5));
       }
@@ -248,6 +263,16 @@ export default function Producer() {
     if (ytKey && !scanned) scan();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const asRelease = (v) => ({
+    song: v.title.split(/\|\|?|•|—|–|\(|\[/)[0].trim(),
+    creators: 0,
+    totalViews: v.views,
+    videos: [v],
+    source: 'chart',
+  });
+
+  const manualTrend = () => ({ song: manual.trim(), creators: 0, totalViews: 0, videos: [], source: 'manual' });
 
   const asTrend = (v) => ({
     song: v.title.split(/\|\|?|•|—|–/)[0].trim(),
@@ -342,6 +367,52 @@ export default function Producer() {
             )}
             {error && <p className="text-xs text-red-400 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{error}</p>}
 
+            {/* Saw it trending somewhere else */}
+            <div className="rounded-2xl border border-pink-500/25 bg-pink-500/5 p-3 space-y-2">
+              <p className="text-xs font-bold text-pink-300 flex items-center gap-1.5"><PenLine className="w-3.5 h-3.5" /> Saw a song trending on Instagram?</p>
+              <input value={manual} onChange={e => setManual(e.target.value)}
+                placeholder="Type the song name (and singer)" className="input-field text-sm py-2" />
+              <div className="flex gap-2">
+                <button onClick={() => setActive({ trend: manualTrend(), mode: 'one' })} disabled={!manual.trim()}
+                  className="btn-primary flex-1 py-2 text-xs flex items-center justify-center gap-1.5 disabled:opacity-40">
+                  <Sparkles className="w-3.5 h-3.5" /> Make one
+                </button>
+                <button onClick={() => setActive({ trend: manualTrend(), mode: 'week' })} disabled={!manual.trim()}
+                  className="px-3 py-2 rounded-2xl text-xs font-semibold bg-violet-500/15 border border-violet-500/30 text-violet-300 flex items-center gap-1.5 disabled:opacity-40">
+                  <Layers className="w-3.5 h-3.5" /> Week
+                </button>
+              </div>
+              <p className="text-[10px] text-white/35">Instagram doesn't share its trending audio with apps — you spotting it is the freshest signal there is.</p>
+            </div>
+
+            {releases.length > 0 && !scanning && (
+              <>
+                <p className="text-xs text-white/30 uppercase tracking-widest font-semibold">🆕 New releases climbing · be first</p>
+                {releases.map(v => (
+                  <div key={v.id} className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-3 space-y-2">
+                    <div className="flex items-start gap-2">
+                      <Music2 className="w-4 h-4 text-emerald-300 flex-shrink-0 mt-0.5" />
+                      <p className="flex-1 text-sm text-white/85 leading-snug">{v.title}</p>
+                      <a href={v.url} target="_blank" rel="noreferrer" className="text-white/30 hover:text-white flex-shrink-0"><ExternalLink className="w-3.5 h-3.5" /></a>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-white/40 truncate">{num(v.views)} views · out {ago(Date.parse(v.publishedAt))} · {v.channel}</span>
+                      <div className="flex gap-1.5 flex-shrink-0">
+                        <button onClick={() => setActive({ trend: asRelease(v), mode: 'one' })}
+                          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-brand-500/20 border border-brand-500/30 text-brand-300">
+                          <Sparkles className="w-3 h-3 inline mr-1" />Make
+                        </button>
+                        <button onClick={() => setActive({ trend: asRelease(v), mode: 'week' })}
+                          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-violet-500/15 border border-violet-500/30 text-violet-300">
+                          <Layers className="w-3 h-3 inline mr-1" />Week
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </>
+            )}
+
             {scanning ? (
               <div className="flex flex-col items-center justify-center gap-3 py-16 text-white/40 text-sm">
                 <Loader2 className="w-6 h-6 animate-spin" />
@@ -349,7 +420,7 @@ export default function Producer() {
               </div>
             ) : trends.length > 0 ? (
               <>
-                <p className="text-xs text-white/30 uppercase tracking-widest font-semibold">🔥 Live trends · this week</p>
+                <p className="text-xs text-white/30 uppercase tracking-widest font-semibold">🔥 Status remakes · last {windowDays === 3 ? '72 hours' : '7 days'}</p>
                 {trends.map((t, i) => (
                   <TrendCard key={t.signature} trend={t} rank={i + 1}
                     onMake={tr => setActive({ trend: tr, mode: 'one' })}
@@ -358,7 +429,7 @@ export default function Producer() {
               </>
             ) : scanned ? (
               <>
-                <p className="text-xs text-white/40">No multi-creator wave detected this week — here are the week's top performers instead. Pick one to remake:</p>
+                <p className="text-xs text-white/40">No song is being remade by several creators in the last week — here are the top status reels from the last 72 hours instead:</p>
                 {fallback.map(v => (
                   <div key={v.id} className="rounded-2xl border border-white/10 bg-white/5 p-3 space-y-2">
                     <div className="flex items-start gap-2">

@@ -284,16 +284,22 @@ Respond with valid JSON only — no markdown, no code fences.`;
 
 function kitPrompt(trend, variantNote = '', pref = getMoodPreference()) {
   const sample = (trend.videos || []).map(v => v.title).join(' | ');
-  return `A song is trending on YouTube Shorts RIGHT NOW: ${trend.creators} different creators remade it this week for ${(trend.totalViews || 0).toLocaleString()} combined views.
-Song (from the top video title): "${trend.song}"
-${sample ? `Sample titles of the winning versions: ${sample}` : ''}
+  const context = trend.source === 'manual'
+    ? `A song is trending on Instagram Reels RIGHT NOW (the creator spotted it): "${trend.song}". Use what you know about this song; if you don't know it, infer its mood from the name and keep lines universal.`
+    : trend.source === 'chart'
+      ? `A brand-new Punjabi release is climbing YouTube's India music chart (${(trend.totalViews || 0).toLocaleString()} views so far) — status creators haven't caught it yet, so my version can be one of the first.
+Song (from the official video title): "${trend.song}"`
+      : `A song is trending on YouTube Shorts RIGHT NOW: ${trend.creators} different creators remade it this week for ${(trend.totalViews || 0).toLocaleString()} combined views.
+Song (from the top video title): "${trend.song}"`;
+  return `${context}
+${sample ? `Sample titles: ${sample}` : ''}
 ${variantNote}
 ${preferenceNote(pref)}
 
 Create my own version's complete kit. Return ONLY this JSON:
 {
   "mood": "one word — the emotional lane of this song (sad/love/funny/attitude/devotional)",
-  "angle": "one sentence: the specific emotional angle my version should take to stand out from the ${trend.creators} existing versions",
+  "angle": "one sentence: the specific emotional angle my version should take to stand out from other versions",
   "overlays": [
     {"pa": "on-screen line in Gurmukhi (mixing English words like type/delete/last seen is good)", "translit": "roman transliteration"}
   ],

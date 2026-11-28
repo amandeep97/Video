@@ -45,6 +45,8 @@ function mapVideo(item) {
     channelId: item.snippet?.channelId || '',
     thumb: item.snippet?.thumbnails?.medium?.url || item.snippet?.thumbnails?.default?.url || '',
     publishedAt: item.snippet?.publishedAt || '',
+    lang: item.snippet?.defaultAudioLanguage || item.snippet?.defaultLanguage || '',
+    tags: item.snippet?.tags || [],
     views: +s.viewCount || 0,
     likes: +s.likeCount || 0,
     comments: +s.commentCount || 0,
@@ -112,14 +114,31 @@ export async function fetchChannelVideos(uploadsPlaylistId, key, max = 15) {
 }
 
 // ── trending (most popular) for a region ────────────────────────────────────
-export async function fetchTrending(regionCode, key, max = 20) {
+export async function fetchTrending(regionCode, key, max = 20, videoCategoryId) {
   const data = await yget('videos', {
     part: 'snippet,statistics,contentDetails',
     chart: 'mostPopular',
     regionCode: regionCode || 'IN',
     maxResults: String(max),
+    videoCategoryId,
   }, key);
   return (data.items || []).map(mapVideo);
+}
+
+// New Punjabi songs climbing YouTube's India music chart — the stage BEFORE
+// status creators start remaking them.
+const PUNJABI_LABELS = /speed records|white hill|geet mp3|desi melodies|brown studios|jass records|t-series apna punjab|humble music|sky digital|vip records|times music punjabi|saga music|amar audio|punjabi/i;
+
+export async function fetchNewPunjabiReleases(key, { maxAgeDays = 21 } = {}) {
+  const vids = await fetchTrending('IN', key, 50, '10');
+  const cutoff = Date.now() - maxAgeDays * 86400000;
+  return vids
+    .filter(v => {
+      const text = `${v.title} ${v.channel} ${(v.tags || []).join(' ')}`;
+      const punjabi = /^pa/i.test(v.lang) || /[\u0A00-\u0A7F]/.test(v.title) || PUNJABI_LABELS.test(text);
+      return punjabi && Date.parse(v.publishedAt) > cutoff;
+    })
+    .slice(0, 6);
 }
 
 // ── competitor search ───────────────────────────────────────────────────────
@@ -186,6 +205,7 @@ export async function detectTrends(key, queries, { days = 7, relevanceLanguage =
       creators: c.channels.size,
       totalViews: c.videos.reduce((s, v) => s + v.views, 0),
       videos: c.videos.sort((a, b) => b.views - a.views).slice(0, 4),
+      newest: Math.max(...c.videos.map(v => Date.parse(v.publishedAt) || 0)),
     }))
     .filter(c => c.creators >= 2)                      // the multi-creator signal
     .sort((a, b) => b.creators - a.creators || b.totalViews - a.totalViews)
