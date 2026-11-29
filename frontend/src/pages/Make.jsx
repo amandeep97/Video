@@ -130,6 +130,9 @@ export default function Make() {
   const [prompts, setPrompts] = useState([]);
   const [images, setImages] = useState([]);       // Image | null | undefined (loading)
   const [picCount, setPicCount] = useState(3);    // 3 = fast, 6 = one per line
+  const [noPeople, setNoPeople] = useState(() => { try { return localStorage.getItem('reel_no_people') !== '0'; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem('reel_no_people', noPeople ? '1' : '0'); } catch {} }, [noPeople]);
+  const removePic = (i) => setImages(prev => { const n = [...prev]; n[i] = false; return n; }); // false = removed by you
   const stopRef = useRef(false);
   const [loaded, setLoaded] = useState(0);
   const [length, setLength] = useState(20);
@@ -187,7 +190,7 @@ export default function Make() {
   const loadOne = async (i, prompt, seedBase) => {
     let img = await makeSceneImage(prompt, kit.mood, seedBase + i * 37,
       secs => setWaitMsg(`Free image service is busy — waiting ${secs}s, then trying picture ${i + 1} again… (or tap "Make video now")`),
-      { noWait: hasStockBackup() });
+      { noWait: hasStockBackup(), noPeople });
     if (!img) img = await stockSceneImage((kit.footage || [])[i % Math.max(1, (kit.footage || []).length)]);
     setWaitMsg('');
     setImages(prev => { const n = [...prev]; n[i] = img; return n; });
@@ -220,7 +223,7 @@ export default function Make() {
     setError(''); setBlob(null); setPhase('scenes'); setLoaded(0);
     setImages(new Array(picCount).fill(undefined));
     await ensureFonts();
-    const perLine = await writeScenePrompts(kit);
+    const perLine = await writeScenePrompts(kit, { noPeople });
     // One prompt per picture, taken from the first line each picture covers.
     const ps = Array.from({ length: picCount }, (_, j) => perLine[Math.floor((j * perLine.length) / picCount)] || perLine[0]);
     setPrompts(ps);
@@ -336,6 +339,10 @@ export default function Make() {
                 </button>
               ))}
             </div>
+            <label className="flex items-center gap-2 text-xs text-white/60 px-1">
+              <input type="checkbox" checked={noPeople} onChange={e => setNoPeople(e.target.checked)} className="accent-brand-500" />
+              No people — only places, objects and light
+            </label>
             <button onClick={createScenes} className="btn-primary w-full py-3.5 text-sm flex items-center justify-center gap-2">
               <Wand2 className="w-4 h-4" /> Create AI scenes (free)
             </button>
@@ -346,18 +353,25 @@ export default function Make() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-xs text-white/40">
-                  {phase === 'scenes' ? `Painting pictures… ${loaded} of ${images.length}` : 'Pictures — tap one to repaint it'}
+                  {phase === 'scenes' ? `Painting pictures… ${loaded} of ${images.length}` : 'Pictures — tap to repaint, ✕ to remove'}
                 </p>
                 {phase === 'scenes' && <Loader2 className="w-3.5 h-3.5 animate-spin text-white/40" />}
               </div>
               <div className={`grid gap-1.5 ${images.length <= 3 ? 'grid-cols-3 max-w-[240px]' : 'grid-cols-6'}`}>
                 {images.map((_, i) => (
-                  <button key={i} onClick={() => redo(i)} disabled={images[i] === undefined || busy}
-                    className="relative rounded-lg overflow-hidden border border-white/10 bg-white/5" style={{ aspectRatio: '9/16' }}>
-                    {images[i] ? <img src={images[i].src} alt="" className="w-full h-full object-cover" />
-                      : images[i] === null ? <ImageOff className="w-4 h-4 text-white/30 absolute inset-0 m-auto" />
-                      : <Loader2 className="w-4 h-4 animate-spin text-white/30 absolute inset-0 m-auto" />}
-                  </button>
+                  <div key={i} className="relative">
+                    <button onClick={() => redo(i)} disabled={images[i] === undefined || busy}
+                      className={`relative w-full rounded-lg overflow-hidden border bg-white/5 ${images[i] === false ? 'border-dashed border-white/20' : 'border-white/10'}`} style={{ aspectRatio: '9/16' }}>
+                      {images[i] ? <img src={images[i].src} alt="" className="w-full h-full object-cover" />
+                        : images[i] === false ? <span className="absolute inset-0 flex flex-col items-center justify-center text-[10px] text-white/35 gap-1"><RefreshCw className="w-3.5 h-3.5" />removed<br />tap = new</span>
+                        : images[i] === null ? <ImageOff className="w-4 h-4 text-white/30 absolute inset-0 m-auto" />
+                        : <Loader2 className="w-4 h-4 animate-spin text-white/30 absolute inset-0 m-auto" />}
+                    </button>
+                    {images[i] && phase !== 'recording' && (
+                      <button onClick={() => removePic(i)} title="Remove this picture"
+                        className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-black/80 border border-white/20 text-white text-xs font-bold flex items-center justify-center">✕</button>
+                    )}
+                  </div>
                 ))}
               </div>
               {phase === 'scenes' && (

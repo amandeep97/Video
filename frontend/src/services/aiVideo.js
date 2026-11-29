@@ -25,7 +25,7 @@ export function lookFor(mood) {
 }
 
 // ── 1. scene prompts ────────────────────────────────────────────────────────
-export async function writeScenePrompts(kit) {
+export async function writeScenePrompts(kit, { noPeople = true } = {}) {
   const lines = (kit.overlays || []).slice(0, 6);
   const fallback = lines.map((_, i) => (kit.footage || [])[i % Math.max(1, (kit.footage || []).length)] || 'lonely boy looking at phone at night');
 
@@ -37,7 +37,7 @@ export async function writeScenePrompts(kit) {
 Lines (in order):
 ${lines.map((o, i) => `${i + 1}. ${o.translit || o.pa}`).join('\n')}
 
-Rules: each prompt is one concrete, cinematic, photorealistic scene that SHOWS the line's micro-moment (a phone screen glow in a dark room, an empty chair at a dhaba, a bike parked outside a college gate…). Punjabi/Indian everyday setting. People seen from behind, in silhouette or partly out of frame — never a clear face. Never any text, letters, words or screens with readable text. 15-30 words each.
+Rules: each prompt is one concrete, cinematic, photorealistic scene that SHOWS the line's micro-moment (a phone screen glow in a dark room, an empty chair at a dhaba, a bike parked outside a college gate…). Punjabi/Indian everyday setting. ${noPeople ? 'NO people at all — show only places, objects, light and weather that carry the feeling (empty chair, phone on a bed, wet road at night, two cups on a table).' : 'People seen from behind, in silhouette or partly out of frame — never a clear face.'} Never any text, letters, words or screens with readable text. 15-30 words each.
 Return ONLY: {"scenes": ["prompt 1", "prompt 2", ...]} with exactly ${lines.length} prompts.`,
       1200,
     );
@@ -74,8 +74,8 @@ async function fetchImage(url, headers, timeoutMs = 70000) {
 
 // Free AI image. The free service turns away bursts (HTTP 429), so callers
 // load one at a time and this waits and retries with growing pauses.
-export async function makeSceneImage(prompt, mood, seed, onWait, { noWait = false } = {}) {
-  const full = `${prompt}, ${lookFor(mood).prompt}, cinematic vertical photo, 35mm film still, shallow depth of field, no text, no letters, no watermark`;
+export async function makeSceneImage(prompt, mood, seed, onWait, { noWait = false, noPeople = true } = {}) {
+  const full = `${prompt}, ${lookFor(mood).prompt}, cinematic vertical photo, 35mm film still, shallow depth of field, ${noPeople ? 'no people, no person, no human, no face, empty scene, ' : ''}no text, no letters, no watermark`;
   const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(full)}?width=${W}&height=${H}&nologo=true&seed=${seed}`;
   // With a stock-photo backup there's no point sitting in the queue.
   const waits = noWait ? [] : [6000, 12000, 20000];
