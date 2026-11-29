@@ -68,7 +68,9 @@ async function fetchImage(url, headers, timeoutMs = 70000) {
     if (!res.ok) { const e = new Error(`HTTP ${res.status}`); e.status = res.status; e.retryAfter = +res.headers.get('retry-after') || 0; throw e; }
     const blob = await res.blob();
     if (!blob.type.startsWith('image/')) throw new Error('not an image');
-    return await loadImage(URL.createObjectURL(blob)); // blob URL keeps the canvas untainted
+    const img = await loadImage(URL.createObjectURL(blob)); // blob URL keeps the canvas untainted
+    img._blob = blob; // kept so pictures can be saved and restored
+    return img;
   } finally { clearTimeout(timer); }
 }
 

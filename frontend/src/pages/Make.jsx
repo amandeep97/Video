@@ -9,7 +9,7 @@ import {
   W, H, writeScenePrompts, makeSceneImage, stockSceneImage, hasStockBackup, drawFrame, ensureFonts,
   recordVideo, prepareAudio, canRecord,
 } from '../services/aiVideo.js';
-import { saveVideo, loadVideo } from '../services/videoStore.js';
+import { saveVideo, loadVideo, saveItem, loadItem } from '../services/videoStore.js';
 import { getLyrics, saveLyrics } from '../services/lyrics.js';
 import { TapSync } from '../components/EditPlan.jsx';
 
@@ -130,8 +130,20 @@ export default function Make() {
   const [prompts, setPrompts] = useState([]);
   const [images, setImages] = useState([]);       // Image | null | undefined (loading)
   const [picCount, setPicCount] = useState(3);    // 3 = fast, 6 = one per line
+  const restored = useRef(false);
   const [noPeople, setNoPeople] = useState(() => { try { return localStorage.getItem('reel_no_people') !== '0'; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem('reel_no_people', noPeople ? '1' : '0'); } catch {} }, [noPeople]);
+  // Save pictures as they arrive so leaving the app doesn't lose them.
+  useEffect(() => {
+    if (!rec || !restored.current || !images.length) return;
+    saveItem(`pics:${rec.id}`, {
+      prompts,
+      pics: images.map(im => (im ? im._blob || null : im === false ? 'removed' : null)),
+      savedAt: Date.now(),
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [images, prompts]);
+
   const removePic = (i) => setImages(prev => { const n = [...prev]; n[i] = false; return n; }); // false = removed by you
   const stopRef = useRef(false);
   const [loaded, setLoaded] = useState(0);
@@ -160,7 +172,30 @@ export default function Make() {
   // Saved video from an earlier visit
   useEffect(() => {
     if (!rec) return;
-    loadVideo(rec.id).then(b => { if (b) { setBlob(b); setPhase('done'); } });
+    (async () => {
+      const b = await loadVideo(rec.id);
+      if (b) { setBlob(b); setPhase('done'); restored.current = true; return; }
+      // Pictures saved from an earlier visit (iOS may have reloaded the page
+      // while you were in another app).
+      const saved = await loadItem(`pics:${rec.id}`);
+      if (saved?.pics?.length) {
+        const imgs = await Promise.all(saved.pics.map(p => {
+          if (p === 'removed') return false;
+          if (!(p instanceof Blob)) return null;
+          return new Promise(res => {
+            const im = new Image();
+            im.onload = () => { im._blob = p; res(im); };
+            im.onerror = () => res(null);
+            im.src = URL.createObjectURL(p);
+          });
+        }));
+        setPrompts(saved.prompts || []);
+        setImages(imgs);
+        setLoaded(imgs.filter(x => x !== null).length);
+        setPhase('ready');
+      }
+      restored.current = true;
+    })();
     ensureFonts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -381,7 +416,7 @@ export default function Make() {
                 <div className="mt-2 space-y-1.5">
                   <button onClick={retryFailed}
                     className="w-full py-2 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center gap-1.5">
-                    <RefreshCw className="w-3.5 h-3.5" /> Retry {missing} failed {missing === 1 ? 'scene' : 'scenes'}
+                    <RefreshCw className="w-3.5 h-3.5" /> Paint {missing} missing {missing === 1 ? 'picture' : 'pictures'}
                   </button>
                   <p className="text-[11px] text-white/40 leading-snug">
                     The free image service is busy right now. Retry in a minute, or make the video anyway — the pictures that loaded get reused.

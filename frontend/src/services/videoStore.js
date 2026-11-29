@@ -32,5 +32,14 @@ export async function loadVideo(id) {
 }
 
 export async function deleteVideo(id) {
-  try { await tx('readwrite', s => s.delete(id)); } catch {}
+  try { await tx('readwrite', s => { s.delete(`pics:${id}`); return s.delete(id); }); } catch {}
+}
+
+// Generic small records (e.g. in-progress pictures for a kit).
+export async function saveItem(key, value) {
+  try { await tx('readwrite', s => s.put(value, key)); return true; } catch { return false; }
+}
+
+export async function loadItem(key) {
+  try { return (await tx('readonly', s => s.get(key))) ?? null; } catch { return null; }
 }
