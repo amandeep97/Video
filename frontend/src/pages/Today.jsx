@@ -6,6 +6,7 @@ import {
   MapPin, TrendingUp, Scissors, Sparkles, AlertCircle, BarChart3, Check,
 } from 'lucide-react';
 import ApiKeyModal from '../components/ApiKeyModal.jsx';
+import MoveData from '../components/MoveData.jsx';
 import { hasValidKey } from '../services/api.js';
 import { getKits, getStats, getMoodPreference, getInsights, STATUS } from '../services/kits.js';
 import { getYtKey } from '../services/youtube.js';
@@ -181,6 +182,8 @@ export default function Today() {
             </button>
           ))}
         </div>
+
+        <MoveData />
       </div>
 
       {showKey && <ApiKeyModal onClose={() => setShowKey(false)} />}
