@@ -6,11 +6,11 @@ import {
   Rocket, History, X, Settings2,
 } from 'lucide-react';
 import {
-  INSTRUMENTS, FORMATS, instrumentFor, computeLevels, cprType, parseCandle, parsePastedCandle, parseNum,
-  defaultDates, suggestFormat, nextWeekday, weekStart, addDays, dayLabel, weekLabel, entryId, saveEntry, getHistory, historyFor, levelsMadeFor,
-  previousClose, typicalRangePct, checkLevels, trackStats, fmtPrice, deleteEntry,
+  GROUPS, groupInfo, groupOf, instrumentsIn, formatsFor, instrumentFor, computeLevels, cprType, parseCandle, parsePastedCandle, parseNum,
+  defaultDates, suggestFormat, nextSession, weekStart, addDays, dayLabel, weekLabel, entryId, saveEntry, getHistory, historyFor, levelsMadeFor,
+  previousClose, typicalRangePct, checkLevels, trackStats, fmtPrice, deleteEntry, maxJump, istTimeOf,
 } from '../services/levels.js';
-import { buildAnalysis, freshHooks, scoreLines, DEFAULT_DISCLAIMER } from '../services/marketScript.js';
+import { buildAnalysis, freshHooks, scoreLines, DISCLAIMERS } from '../services/marketScript.js';
 import { buildScene, drawMarketFrame, drawMarketCard } from '../services/marketCard.js';
 import { W, H, recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
@@ -22,6 +22,16 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 const loadDraft = () => { try { return JSON.parse(ls(DRAFT) || 'null'); } catch { return null; } };
 const FRESH_MS = 6 * 3600 * 1000; // after this, start a new analysis instead of restoring the last one
 const EMPTY = { o: '', h: '', l: '', c: '', prev: '', gift: '', giftSign: '+' };
+const lsDel = k => { try { localStorage.removeItem(k); } catch {} };
+const GROUP_IDS = GROUPS.map(g => g.id);
+// India keeps its original keys; each other market has its own.
+const styleKey = g => (g === 'IN' ? 'mkt_style' : `mkt_style_${g}`);
+const discKey = g => (g === 'IN' ? 'mkt_disclaimer' : `mkt_disclaimer_${g}`);
+const fileSafe = s => String(s).replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'levels';
+const NIFTY_EX = ['25677.65', '25802.65', '25457.15', '25698.90'];
+const CUSTOM_LABEL = { IN: 'Other…', US: 'Other…', FX: 'Other pair…', CRYPTO: 'Other coin…' };
+const CUSTOM_HINT = { IN: 'Name, e.g. RELIANCE', US: 'Name, e.g. AAPL or RUSSELL 2000', FX: 'Pair, e.g. AUD/USD or SILVER', CRYPTO: 'Coin, e.g. XRP or BNB' };
+const CUSTOM_ERR = { IN: 'Type the stock or index name first.', US: 'Type the stock or index name first.', FX: 'Type the pair name first.', CRYPTO: 'Type the coin name first.' };
 
 function useCopy() {
   const [copied, setCopied] = useState('');
@@ -135,15 +145,32 @@ export default function Market() {
   // Restore the work in progress only if it's recent; otherwise start fresh
   // (but remember which index you post).
   const draft = saved && Date.now() - (saved.at || 0) < FRESH_MS ? saved : null;
+  // Market, symbol and language are remembered; the candle only while fresh.
+  const init = useRef(null);
+  if (!init.current) {
+    const g = GROUP_IDS.includes(saved?.group) ? saved.group : groupOf(saved?.instId) || 'IN';
+    const id = saved?.instId === 'CUSTOM' || groupOf(saved?.instId) === g ? saved.instId : instrumentsIn(g)[0].id;
+    const fm = formatsFor(g).some(f => f.id === draft?.format) ? draft.format : suggestFormat(g);
+    const d = fm === draft?.format && draft?.dates ? draft.dates : defaultDates(fm, g);
+    init.current = { g, id, fm, dates: { candle: d.candle, forDate: d.forDate } };
+  }
 
-  const [format, setFormat] = useState(() => draft?.format || suggestFormat());
-  const [instId, setInstId] = useState(saved?.instId || 'NIFTY');
-  const [customName, setCustomName] = useState(saved?.customName || '');
-  const [dates, setDates] = useState(() => draft?.dates || (({ candle, forDate }) => ({ candle, forDate }))(defaultDates(draft?.format || suggestFormat())));
+  const [group, setGroup] = useState(init.current.g);
+  const [format, setFormat] = useState(init.current.fm);
+  const [instId, setInstId] = useState(init.current.id);
+  const [customNames, setCustomNames] = useState(() => saved?.customNames || { IN: saved?.customName || '' });
+  const customName = customNames[group] || '';
+  const setCustomName = v => setCustomNames(m => ({ ...m, [group]: v }));
+  const [dates, setDates] = useState(init.current.dates);
   const [fields, setFields] = useState(() => ({ ...EMPTY, ...(draft?.fields || {}) }));
-  const [style, setStyle] = useState(() => ls('mkt_style') || 'mix');
+  // Language and disclaimer are per market: global markets start in English.
+  const [styles, setStyles] = useState(() => Object.fromEntries(GROUP_IDS.map(g => [g, ls(styleKey(g)) || (g === 'IN' ? 'mix' : 'en')])));
+  const style = styles[group];
+  const setStyle = v => setStyles(m => ({ ...m, [group]: v }));
   const [handle, setHandle] = useState(() => ls('mkt_handle') || '');
-  const [disclaimer, setDisclaimer] = useState(() => ls('mkt_disclaimer') || DEFAULT_DISCLAIMER);
+  const [disclaimers, setDisclaimers] = useState(() => Object.fromEntries(GROUP_IDS.map(g => [g, ls(discKey(g)) || DISCLAIMERS[g]])));
+  const disclaimer = disclaimers[group];
+  const setDisclaimer = v => setDisclaimers(m => ({ ...m, [group]: v }));
   const [showSetup, setShowSetup] = useState(() => !ls('mkt_handle'));
   const [made, setMade] = useState(null);
   const [linesText, setLinesText] = useState('');
@@ -169,16 +196,27 @@ export default function Market() {
   const resultsRef = useRef(null);
   const stopPreview = useRef(false);
 
-  const inst = useMemo(() => instrumentFor(instId, customName), [instId, customName]);
-  const fmtDef = FORMATS.find(f => f.id === format);
+  const inst = useMemo(() => instrumentFor(instId, customName, group), [instId, customName, group]);
+  const formats = useMemo(() => formatsFor(group), [group]);
+  const fmtDef = formats.find(f => f.id === format) || formats[0];
   const tf = fmtDef.tf;
   const candleKey = entryId(inst.key, tf, dates.candle);
   const autoPrev = useMemo(() => previousClose(inst.key, tf, dates.candle), [inst.key, tf, dates.candle, histV]);
+  const IN = group === 'IN';
 
   // Settings persist.
-  useEffect(() => { lsSet('mkt_style', style); }, [style]);
+  useEffect(() => { for (const g of GROUP_IDS) lsSet(styleKey(g), styles[g]); }, [styles]);
   useEffect(() => { lsSet('mkt_handle', handle); }, [handle]);
-  useEffect(() => { lsSet('mkt_disclaimer', disclaimer); }, [disclaimer]);
+  useEffect(() => {
+    for (const g of GROUP_IDS) (disclaimers[g] && disclaimers[g] !== DISCLAIMERS[g] ? lsSet(discKey(g), disclaimers[g]) : lsDel(discKey(g)));
+  }, [disclaimers]);
+  // Each market remembers the symbol you last posted.
+  const lastInst = useRef(null);
+  if (!lastInst.current) { try { lastInst.current = JSON.parse(ls('mkt_lastinst') || '{}') || {}; } catch { lastInst.current = {}; } }
+  useEffect(() => {
+    lastInst.current = { ...lastInst.current, [group]: instId };
+    lsSet('mkt_lastinst', JSON.stringify(lastInst.current));
+  }, [group, instId]);
 
   // A different candle (instrument, timeframe or date): fill it from history or clear it.
   const lastKey = useRef(candleKey);
@@ -198,14 +236,26 @@ export default function Market() {
   const setField = (k, v) => { setFields(f => ({ ...f, [k]: v })); invalidate(); };
   const pickFormat = id => {
     setFormat(id);
-    const d = defaultDates(id);
+    const d = defaultDates(id, group);
     setDates({ candle: d.candle, forDate: d.forDate });
+    invalidate();
+  };
+  // A different market runs on a different clock: fresh dates and the format that fits now.
+  const pickGroup = g => {
+    if (g === group || phase === 'recording') return;
+    const remembered = lastInst.current[g];
+    const id = remembered === 'CUSTOM' || groupOf(remembered) === g ? remembered : instrumentsIn(g)[0].id;
+    const fm = suggestFormat(g);
+    const d = defaultDates(fm, g);
+    setGroup(g); setInstId(id); setFormat(fm);
+    setDates({ candle: d.candle, forDate: d.forDate });
+    setErr('');
     invalidate();
   };
   // Changing the candle moves "levels for" to the next session too.
   const pickCandleDate = v => {
     const candle = tf === 'W' ? weekStart(v) : v;
-    setDates({ candle, forDate: tf === 'W' ? addDays(candle, 7) : nextWeekday(candle) });
+    setDates({ candle, forDate: tf === 'W' ? addDays(candle, 7) : nextSession(candle, group) });
   };
   const onPaste = e => {
     const got = parsePastedCandle(e.clipboardData?.getData('text'));
@@ -216,18 +266,23 @@ export default function Market() {
   const compute = (opts = {}) => {
     const parsed = parseCandle(fields);
     if (parsed.error) return { error: parsed.error };
-    if (instId === 'CUSTOM' && !customName.trim()) return { error: 'Type the stock or index name first.' };
+    if (instId === 'CUSTOM' && !customName.trim()) return { error: CUSTOM_ERR[group] };
     const candle = parsed.candle;
+    const fp = v => fmtPrice(v, candle.c, inst);
+    // A slipped decimal point (10827 for EUR/USD 1.0827) is the classic typo.
+    if (!opts.quiet && inst.ex && (candle.c / inst.ex[3] > 20 || candle.c / inst.ex[3] < 0.05)) {
+      return { error: `${inst.name} trades around ${fmtPrice(inst.ex[3], inst.ex[3], inst)}, but the close you typed is ${fp(candle.c)} — check the decimal point.` };
+    }
     const typedPrev = parseNum(fields.prev);
     const prevClose = typedPrev > 0 ? typedPrev : autoPrev;
-    if (!opts.quiet && prevClose && Math.abs(candle.c / prevClose - 1) > 0.08) {
-      return { error: `Close ${fmtPrice(candle.c)} is ${(Math.abs(candle.c / prevClose - 1) * 100).toFixed(1)}% away from the previous close ${fmtPrice(prevClose)} — check for a typo, or clear the previous close.` };
+    if (!opts.quiet && prevClose && Math.abs(candle.c / prevClose - 1) > maxJump(inst, tf)) {
+      return { error: `Close ${fp(candle.c)} is ${(Math.abs(candle.c / prevClose - 1) * 100).toFixed(1)}% away from the previous close ${fp(prevClose)} — check for a typo, or clear the previous close.` };
     }
     const giftNum = parseNum(fields.gift);
     const gift = format === 'P' && Number.isFinite(giftNum) ? (fields.giftSign === '−' ? -giftNum : giftNum) : null;
     const lv = computeLevels(candle);
     const typical = inst.id === 'CUSTOM' ? (typicalRangePct(inst.key, tf) || ((candle.h - candle.l) / candle.c) * 100) : null;
-    const type = cprType(lv.width, inst.id, tf, typical);
+    const type = cprType(lv.width, inst.id, tf, typical, inst.group);
     const madeFor = levelsMadeFor(inst.key, tf, dates.candle);
     const check = madeFor ? checkLevels(madeFor, candle) : null;
     const id = candleKey;
@@ -273,8 +328,8 @@ export default function Market() {
   }, []);
 
   useEffect(() => {
-    lsSet(DRAFT, JSON.stringify({ at: Date.now(), format, instId, customName, dates, fields, made: !!made, linesText, videoFor: video && made ? made.id : null }));
-  }, [format, instId, customName, dates, fields, made, linesText, video]);
+    lsSet(DRAFT, JSON.stringify({ at: Date.now(), group, format, instId, customNames, dates, fields, made: !!made, linesText, videoFor: video && made ? made.id : null }));
+  }, [group, format, instId, customNames, dates, fields, made, linesText, video]);
 
   const lines = useMemo(() => linesText.split('\n').map(s => s.trim()).filter(Boolean), [linesText]);
 
@@ -345,7 +400,7 @@ export default function Market() {
 
   const shareCard = async () => {
     if (!cardBlob) return;
-    const file = new File([cardBlob], `${inst.short.replace(/\s+/g, '-')}-${made.forDate}-levels.png`, { type: 'image/png' });
+    const file = new File([cardBlob], `${fileSafe(made.inst.short)}-${made.forDate}-levels.png`, { type: 'image/png' });
     if (navigator.canShare?.({ files: [file] })) {
       try { await navigator.share({ files: [file] }); } catch {}
     } else {
@@ -375,8 +430,18 @@ export default function Market() {
   const stats = useMemo(() => trackStats(inst.key, tf), [inst.key, tf, histV]);
   const resultFor = e => hist.find(x => x.candleDate === e.forDate && x.check);
 
-  const dateLabelFor = s => (tf === 'W' ? `wk ${weekLabel(s)}` : dayLabel(s));
+  const dateLabelFor = s => (tf === 'W' ? `wk ${weekLabel(s, group)}` : dayLabel(s));
   const busy = phase === 'recording';
+  const ex = inst.ex ? inst.ex.map(String) : NIFTY_EX;
+  const candleHelp = group === 'US'
+    ? (instId === 'CUSTOM'
+      ? 'Use the regular-session daily candle (9:30 AM–4 PM New York), not extended hours.'
+      : 'Use the cash index (SPX, NDX, DJI), not futures: its daily candle is the regular 9:30 AM–4 PM New York session.')
+    : group === 'FX'
+      ? `Forex days end at 5 PM New York (${istTimeOf('America/New_York', 17 * 60)} IST). OANDA is the standard feed on TradingView; other brokers' candles can differ by a few pips.`
+      : group === 'CRYPTO'
+        ? 'Crypto days end at 00:00 UTC (5:30 AM IST). Use the Binance spot chart (e.g. BTCUSDT) so viewers can check the same levels.'
+        : null;
 
   return (
     <div className="min-h-screen bg-dark-950 bg-grid pb-16">
@@ -406,15 +471,18 @@ export default function Market() {
             <input value={handle} onChange={e => setHandle(e.target.value)} placeholder="@yourtradingchannel (shown on every video)"
               className="input-field text-base py-2.5" />
             <div>
-              <p className="text-[11px] text-white/40 mb-1.5">Language on screen</p>
+              <p className="text-[11px] text-white/40 mb-1.5">Language on screen · {groupInfo(group).label}</p>
               <div className="flex gap-1.5">
                 <Chip on={style === 'mix'} onClick={() => setStyle('mix')}>English + little Hindi</Chip>
                 <Chip on={style === 'en'} onClick={() => setStyle('en')}>Only English</Chip>
               </div>
             </div>
             <div>
-              <p className="text-[11px] text-white/40 mb-1.5">Disclaimer (printed on every video and description)</p>
-              <textarea value={disclaimer} onChange={e => setDisclaimer(e.target.value)} rows={2} className="input-field text-sm" />
+              <p className="text-[11px] text-white/40 mb-1.5">Disclaimer for {groupInfo(group).label} (printed on every video and description)</p>
+              <textarea value={disclaimer} onChange={e => setDisclaimer(e.target.value)} rows={3} className="input-field text-sm" />
+              {disclaimer !== DISCLAIMERS[group] && (
+                <button onClick={() => setDisclaimer(DISCLAIMERS[group])} className="text-[11px] text-white/40 underline mt-1">Use the recommended text</button>
+              )}
             </div>
             <button onClick={() => setShowSetup(false)} className="btn-secondary w-full py-2 text-xs">Done</button>
           </div>
@@ -423,18 +491,33 @@ export default function Market() {
         {/* 1. what */}
         <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
           <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest">1 · What are we posting?</p>
-          <div className="flex flex-wrap gap-1.5">
-            {FORMATS.map(f => <Chip key={f.id} on={format === f.id} onClick={() => pickFormat(f.id)}>{f.label}</Chip>)}
-          </div>
-          <p className="text-[11px] text-white/40 -mt-1">⏰ {fmtDef.when}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {INSTRUMENTS.map(i => (
-              <Chip key={i.id} on={instId === i.id} onClick={() => { setInstId(i.id); invalidate(); }}>{i.id === 'CUSTOM' ? 'Other…' : i.name}</Chip>
+          <div className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-black/30 border border-white/10">
+            {GROUPS.map(g => (
+              <button key={g.id} onClick={() => pickGroup(g.id)} disabled={busy}
+                className={`py-2 px-1 rounded-xl text-[11px] font-bold leading-tight transition-all ${group === g.id ? 'bg-emerald-500/25 text-white border border-emerald-500/40' : 'text-white/45 border border-transparent'}`}>
+                {g.label}
+              </button>
             ))}
           </div>
+          <div className="flex flex-wrap gap-1.5">
+            {instrumentsIn(group).map(i => (
+              <Chip key={i.id} on={instId === i.id} onClick={() => { setInstId(i.id); invalidate(); }}>{i.name}</Chip>
+            ))}
+            <Chip on={instId === 'CUSTOM'} onClick={() => { setInstId('CUSTOM'); invalidate(); }}>{CUSTOM_LABEL[group]}</Chip>
+          </div>
           {instId === 'CUSTOM' && (
-            <input value={customName} onChange={e => { setCustomName(e.target.value); invalidate(); }} placeholder="Name, e.g. RELIANCE"
+            <input value={customName} onChange={e => { setCustomName(e.target.value); invalidate(); }} placeholder={CUSTOM_HINT[group]}
               className="input-field text-base py-2.5" />
+          )}
+          <div className="flex flex-wrap gap-1.5">
+            {formats.map(f => <Chip key={f.id} on={format === f.id} onClick={() => pickFormat(f.id)}>{f.label}</Chip>)}
+          </div>
+          <p className="text-[11px] text-white/40 -mt-1">⏰ {fmtDef.when}</p>
+          {!IN && style === 'mix' && (
+            <p className="text-[11px] text-sky-300/80 leading-snug">
+              Global markets get global viewers, and they don't read Hindi.{' '}
+              <button onClick={() => setStyle('en')} className="underline font-semibold">Use Only English for {groupInfo(group).label}</button>
+            </p>
           )}
         </div>
 
@@ -442,8 +525,9 @@ export default function Market() {
         <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
           <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest">2 · Type the {tf === 'W' ? 'weekly' : 'daily'} candle</p>
           <p className="text-[11px] text-white/45 leading-snug">
-            TradingView app → {inst.name || 'your symbol'} → chart set to <b className="text-white/70">{tf === 'W' ? '1W' : '1D'}</b> → press and hold the {format === 'P' ? "previous session's" : tf === 'W' ? 'last finished weekly' : "day's"} candle → copy the O, H, L, C numbers at the top. Pasting all four into any box works too.
+            TradingView app → {(IN ? inst.name : inst.tv || inst.name) || 'your symbol'} → chart set to <b className="text-white/70">{tf === 'W' ? '1W' : '1D'}</b> → press and hold the {format === 'P' ? "previous session's" : tf === 'W' ? 'last finished weekly' : IN ? "day's" : 'last finished daily'} candle → copy the O, H, L, C numbers at the top. Pasting all four into any box works too.
           </p>
+          {candleHelp && <p className="text-[11px] text-white/35 leading-snug -mt-1">{candleHelp}</p>}
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">{tf === 'W' ? 'Week starting' : 'Candle date'}</span>
@@ -457,27 +541,31 @@ export default function Market() {
             </label>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <NumField label="Open" value={fields.o} onChange={v => setField('o', v)} onPaste={onPaste} placeholder="25677.65" />
-            <NumField label="High" value={fields.h} onChange={v => setField('h', v)} onPaste={onPaste} placeholder="25802.65" />
-            <NumField label="Low" value={fields.l} onChange={v => setField('l', v)} onPaste={onPaste} placeholder="25457.15" />
-            <NumField label="Close" value={fields.c} onChange={v => setField('c', v)} onPaste={onPaste} placeholder="25698.90" />
+            <NumField label="Open" value={fields.o} onChange={v => setField('o', v)} onPaste={onPaste} placeholder={ex[0]} />
+            <NumField label="High" value={fields.h} onChange={v => setField('h', v)} onPaste={onPaste} placeholder={ex[1]} />
+            <NumField label="Low" value={fields.l} onChange={v => setField('l', v)} onPaste={onPaste} placeholder={ex[2]} />
+            <NumField label="Close" value={fields.c} onChange={v => setField('c', v)} onPaste={onPaste} placeholder={ex[3]} />
           </div>
           <NumField label={`Previous ${tf === 'W' ? 'week' : 'day'} close (optional, for the % change)`} value={fields.prev}
-            onChange={v => setField('prev', v)} placeholder={autoPrev ? `auto: ${autoPrev}` : 'e.g. 25648.50'} />
+            onChange={v => setField('prev', v)} placeholder={autoPrev ? `auto: ${autoPrev}` : inst.ex ? `e.g. ${inst.ex[0]}` : 'e.g. 25648.50'} />
           {format === 'P' && (
             <div>
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
-                {inst.id === 'NIFTY' ? 'GIFT Nifty change now (points, optional)' : 'Expected move at open (points, optional)'}
+                {inst.id === 'NIFTY' ? 'GIFT Nifty change now (points, optional)' : group === 'US' ? 'Futures change now (points, optional)' : 'Expected move at open (points, optional)'}
               </span>
               <div className="flex gap-2 mt-1">
                 <button onClick={() => setField('giftSign', fields.giftSign === '−' ? '+' : '−')}
                   className={`w-14 rounded-2xl border text-lg font-black ${fields.giftSign === '−' ? 'border-red-500/40 bg-red-500/15 text-red-300' : 'border-green-500/40 bg-green-500/15 text-green-300'}`}>
                   {fields.giftSign}
                 </button>
-                <input value={fields.gift} onChange={e => setField('gift', e.target.value)} inputMode="decimal" placeholder="45"
+                <input value={fields.gift} onChange={e => setField('gift', e.target.value)} inputMode="decimal" placeholder={group === 'US' ? '18' : '45'}
                   className="input-field text-base py-2.5 font-mono flex-1" />
               </div>
-              <p className="text-[11px] text-white/35 mt-1">From any market app, e.g. “GIFT Nifty +45”. Tap the sign to switch to minus.</p>
+              <p className="text-[11px] text-white/35 mt-1">
+                {group === 'US'
+                  ? 'From any market app: ES futures for the S&P 500, NQ for the Nasdaq, YM for the Dow, e.g. “ES +18”. Tap the sign to switch to minus.'
+                  : 'From any market app, e.g. “GIFT Nifty +45”. Tap the sign to switch to minus.'}
+              </p>
             </div>
           )}
           {err && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{err}</p>}
@@ -491,7 +579,7 @@ export default function Market() {
           <div ref={resultsRef} className="space-y-4 scroll-mt-20">
             <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-2">
               <div className="flex items-center gap-2">
-                <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest flex-1">3 · Levels for {made.tf === 'W' ? `week ${weekLabel(made.forDate)}` : dayLabel(made.forDate)}</p>
+                <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest flex-1">3 · Levels for {made.tf === 'W' ? `week ${weekLabel(made.forDate, made.inst.group)}` : dayLabel(made.forDate)}</p>
                 <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 uppercase">{made.type} CPR</span>
               </div>
               <div className="grid grid-cols-3 gap-1.5 text-center">
@@ -500,7 +588,7 @@ export default function Market() {
                   ['S1', made.lv.s1, 'text-emerald-300'], ['S2', made.lv.s2, 'text-emerald-300'], ['L4', made.lv.l4, 'text-violet-300']].map(([k, v, c]) => (
                   <div key={k} className="rounded-xl bg-black/25 border border-white/5 py-1.5">
                     <p className="text-[10px] text-white/40 font-semibold">{k}</p>
-                    <p className={`text-sm font-black font-mono ${c}`}>{fmtPrice(v, made.candle.c)}</p>
+                    <p className={`text-sm font-black font-mono ${c}`}>{fmtPrice(v, made.candle.c, made.inst)}</p>
                   </div>
                 ))}
               </div>
@@ -572,7 +660,7 @@ export default function Market() {
               {vErr && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{vErr}</p>}
             </div>
 
-            {video && <PostVideo blob={video} an={an} fileBase={`${made.inst.short.replace(/\s+/g, '-')}-${made.forDate}`} />}
+            {video && <PostVideo blob={video} an={an} fileBase={`${fileSafe(made.inst.short)}-${made.forDate}`} />}
 
             <div className="rounded-2xl border border-white/10 bg-white/5">
               <button onClick={() => setOpenGuide(o => !o)} className="w-full p-4 flex items-center gap-2 text-left">
@@ -603,11 +691,11 @@ export default function Market() {
           )}
           {hist.slice(0, 8).map(e => {
             const res = resultFor(e);
-            const txt = res ? scoreLines(res.check, { style, tf, ref: e.candle.c }).map(s => s.replace(/^Last (week'?s? )?check: /, '')).join(' · ') : null;
+            const txt = res ? scoreLines(res.check, { style, tf, ref: e.candle.c, inst }).map(s => s.replace(/^Last (week'?s? )?check: /, '')).join(' · ') : null;
             return (
               <div key={e.id} className="rounded-xl bg-black/20 border border-white/5 p-2.5 flex gap-2 items-start">
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs text-white/80 font-semibold">For {dateLabelFor(e.forDate)} <span className="text-white/35 font-normal">· {e.type} CPR · pivot {fmtPrice(e.lv.p, e.candle.c)}</span></p>
+                  <p className="text-xs text-white/80 font-semibold">For {dateLabelFor(e.forDate)} <span className="text-white/35 font-normal">· {e.type} CPR · pivot {fmtPrice(e.lv.p, e.candle.c, inst)}</span></p>
                   <p className="text-[11px] text-white/50 leading-snug">{txt || 'Waiting for that session’s candle.'}</p>
                 </div>
                 <button onClick={() => { deleteEntry(e.id); setHistV(v => v + 1); }} title="Delete" className="text-white/25 hover:text-white/60 p-1"><X className="w-3.5 h-3.5" /></button>
@@ -618,12 +706,35 @@ export default function Market() {
 
         {/* Rules */}
         <div className="rounded-2xl border border-sky-500/20 bg-sky-500/5 p-4 space-y-2">
-          <p className="text-xs font-bold text-sky-300 uppercase tracking-widest flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" /> Keep the channel safe</p>
-          <p className="text-xs text-white/60 leading-snug">
-            ✅ Levels, scenarios ("above X → Y"), data, and what happened yesterday. These are education.<br />
-            ❌ "Buy/sell", targets or stop-losses for viewers, paid tips, Telegram "premium" groups, profit screenshots, "sure shot". In India, giving recommendations needs SEBI research-analyst registration.<br />
-            The disclaimer is printed on every video and in every description.
-          </p>
+          <p className="text-xs font-bold text-sky-300 uppercase tracking-widest flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" /> Keep the channel safe · {groupInfo(group).label}</p>
+          {IN && (
+            <p className="text-xs text-white/60 leading-snug">
+              ✅ Levels, scenarios ("above X → Y"), data, and what happened yesterday. These are education.<br />
+              ❌ "Buy/sell", targets or stop-losses for viewers, paid tips, Telegram "premium" groups, profit screenshots, "sure shot". In India, giving recommendations needs SEBI research-analyst registration.<br />
+              The disclaimer is printed on every video and in every description.
+            </p>
+          )}
+          {group === 'US' && (
+            <p className="text-xs text-white/60 leading-snug">
+              ✅ Levels, scenarios ("above X → Y"), data and the daily scorecard, same as for India.<br />
+              ❌ Buy/sell calls, targets or stop-losses for viewers, paid "signal" groups, broker referral links.<br />
+              🇮🇳 Indians can buy US stocks and ETFs through LRS, but leveraged CFDs on US indices from offshore apps are not allowed. Never promote those apps, even if they offer to pay you.
+            </p>
+          )}
+          {group === 'FX' && (
+            <p className="text-xs text-white/60 leading-snug">
+              ✅ Levels, scenarios and the scorecard. That's analysis, and gold and the majors are watched worldwide.<br />
+              ❌ Never promote forex brokers, trading apps, copy-trading or "signal" groups. RBI's Alert List names dozens of unauthorised forex platforms, and they pay creators to promote them. Don't.<br />
+              🇮🇳 Indian residents may trade forex only on Indian exchanges (NSE, BSE): rupee pairs, plus EUR-USD, GBP-USD and USD-JPY contracts. Say "educational analysis" and never tell viewers where to trade.
+            </p>
+          )}
+          {group === 'CRYPTO' && (
+            <p className="text-xs text-white/60 leading-snug">
+              ✅ Levels, scenarios and the scorecard. Crypto viewers are global and the market never closes.<br />
+              ❌ No coin shilling, "next 100x", exchange referral links, giveaways or paid groups.<br />
+              🇮🇳 Crypto is unregulated in India. If you ever do a paid crypto promotion, ASCI rules need the risk warning in it. Your disclaimer for this market already carries it.
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl border border-white/10 bg-white/5">
@@ -634,12 +745,17 @@ export default function Market() {
           </button>
           {openGrow && (
             <ol className="px-4 pb-4 space-y-2 list-decimal list-inside text-xs text-white/60 leading-snug">
-              <li><b className="text-white/80">Same time, every trading day.</b> Tomorrow's levels by 6–8 PM; Opening levels at 8:30 AM if you can; Next week on Sunday. People search “nifty tomorrow levels” every evening, and a daily habit is how the algorithm learns who to show you to.</li>
+              {IN && <li><b className="text-white/80">Same time, every trading day.</b> Tomorrow's levels by 6–8 PM; Opening levels at 8:30 AM if you can; Next week on Sunday. People search “nifty tomorrow levels” every evening, and a daily habit is how the algorithm learns who to show you to.</li>}
+              {group === 'US' && <li><b className="text-white/80">Same time, every session.</b> "Next session" levels in your morning (that's the US evening before), "US open levels" about an hour before the {istTimeOf('America/New_York', 9 * 60 + 30)} IST open, "Next week" on Sunday. US viewers search “spx levels for tomorrow” and “s&p 500 key levels” every evening.</li>}
+              {group === 'FX' && <li><b className="text-white/80">Beat the London open.</b> Post the daily levels by noon IST, before London opens at {istTimeOf('Europe/London', 8 * 60)} IST, when forex volume starts. Gold and EUR/USD get the most searches; "Next week" on Saturday or Sunday.</li>}
+              {group === 'CRYPTO' && <li><b className="text-white/80">Every single day, weekends too.</b> Post at 6–9 AM IST, right after the 5:30 AM IST daily close. Crypto never closes, so a daily rhythm beats everything. Weekly levels every Monday morning.</li>}
+              <li><b className="text-white/80">Own 2–3 markets, not 13.</b> A daily rhythm like NIFTY + Gold + Bitcoin beats posting every symbol now and then. The algorithm learns your audience from consistency.</li>
+              {!IN && <li><b className="text-white/80">Only English for global markets.</b> Viewers from the US, UK, Europe and the Gulf are worth several times more per view than Indian viewers, and they don't read Hinglish. The app already starts this market in English.</li>}
               <li><b className="text-white/80">The scorecard is your edge.</b> Most level channels never check their levels. You show the hits and the misses on screen every day. That honesty is what makes people subscribe.</li>
               <li><b className="text-white/80">Pin the comment.</b> “R1 or S1 first?” gets replies, and replies push the Short.</li>
               <li><b className="text-white/80">Don't look mass-produced.</b> YouTube doesn't pay channels whose videos are near-identical templates. The app changes the hooks and lines every day and adds the real scorecard. Adding a real chart clip a few times a week helps more.</li>
               <li><b className="text-white/80">Post the same Short to Instagram Reels,</b> and the card photo to your Story. One analysis gives you three posts.</li>
-              <li><b className="text-white/80">Big days get an extra post:</b> RBI policy, Budget, US Fed, big results, expiry day. That's when searches spike.</li>
+              <li><b className="text-white/80">Big days get an extra post:</b> {IN ? 'RBI policy, Budget, US Fed, big results, expiry day' : group === 'US' ? 'Fed (FOMC) days, CPI, the jobs report (NFP), big-tech earnings' : group === 'FX' ? 'NFP (first Friday of the month), CPI, Fed, ECB, BoE and BoJ decisions — gold and the majors move most then' : 'Fed days, CPI, big ETF or regulation news, and sharp weekend moves while stock markets are shut'}. That's when searches spike.</li>
               <li><b className="text-white/80">Give it 90 days</b> of daily posts before you judge the channel. Finance Shorts start slowly and then compound.</li>
             </ol>
           )}

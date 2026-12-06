@@ -93,8 +93,8 @@ function layoutRows(rows, marker) {
 
 // Which ladder rows a caption talks about — read from the numbers in it, so
 // it keeps working after the user edits a line.
-export function focusKeys(text, rows, ref) {
-  const tol = 0.5 * Math.pow(10, -decimalsFor(ref)) + 1e-6;
+export function focusKeys(text, rows, ref, inst) {
+  const tol = 0.5 * Math.pow(10, -decimalsFor(ref, inst)) + 1e-9;
   const nums = (String(text).replace(/(\d),(?=\d)/g, '$1').match(/\d+(?:\.\d+)?/g) || []).map(Number);
   const keys = new Set();
   for (const x of nums) for (const r of rows) if (Math.abs(r.v - x) <= tol) keys.add(r.k);
@@ -121,8 +121,8 @@ export function buildScene({ inst, format, type, lv, candle, lines, handle, disc
     type, lines, tl, total: tl.total, layout, marker,
     handle: handle ? (handle.startsWith('@') ? handle : `@${handle}`) : '',
     disclaimer, cardDate, srcLabel,
-    fmt: v => fmtPrice(v, candle.c),
-    focus: lines.map(l => focusKeys(l, layout.rows, candle.c)),
+    fmt: v => fmtPrice(v, candle.c, inst),
+    focus: lines.map(l => focusKeys(l, layout.rows, candle.c, inst)),
   };
 }
 

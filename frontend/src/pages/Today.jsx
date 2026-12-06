@@ -12,7 +12,7 @@ import { getKits, getStats, getMoodPreference, getInsights, STATUS } from '../se
 import { getYtKey } from '../services/youtube.js';
 
 const ALL_TOOLS = [
-  { icon: CandlestickChart, label: 'Market Analysis', desc: 'Trading Shorts: real levels', route: '/market', grad: 'from-emerald-500 to-teal-600' },
+  { icon: CandlestickChart, label: 'Market Analysis', desc: 'Trading Shorts: India, US, forex, crypto', route: '/market', grad: 'from-emerald-500 to-teal-600' },
   { icon: Radar,        label: 'AI Producer',       desc: 'What to make today',      route: '/producer',  grad: 'from-orange-500 to-pink-600' },
   { icon: LibraryIcon,  label: 'My Content',        desc: 'Saved kits & videos',     route: '/library',   grad: 'from-violet-500 to-purple-600' },
   { icon: Scissors,     label: 'Video Editor',      desc: 'Edit your videos',        route: '/editor',    grad: 'from-violet-400 to-purple-600' },
@@ -174,7 +174,7 @@ export default function Today() {
           <div className="flex-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-300">Trading channel</p>
             <p className="text-sm font-bold text-white">Make today's market Short</p>
-            <p className="text-xs text-white/40">Type 4 numbers → levels, scorecard, video, title</p>
+            <p className="text-xs text-white/40">NIFTY · S&amp;P 500 · Gold · Bitcoin: type 4 numbers, get levels, scorecard, video and title</p>
           </div>
           <ChevronRight className="w-5 h-5 text-white/30" />
         </button>
