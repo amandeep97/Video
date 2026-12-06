@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, CandlestickChart, Loader2, Film, Download, Share2, Check, Copy, AlertCircle,
   Youtube, Instagram, Music, Sparkles, ChevronDown, Image as ImageIcon, Play, ShieldCheck,
-  Rocket, History, X, Settings2,
+  Rocket, History, X, Settings2, DownloadCloud,
 } from 'lucide-react';
 import {
   GROUPS, groupInfo, groupOf, instrumentsIn, formatsFor, instrumentFor, computeLevels, cprType, parseCandle, parsePastedCandle, parseNum,
   defaultDates, suggestFormat, nextSession, weekStart, addDays, dayLabel, weekLabel, entryId, saveEntry, getHistory, historyFor, levelsMadeFor,
   previousClose, typicalRangePct, checkLevels, trackStats, fmtPrice, deleteEntry, maxJump, istTimeOf,
+  fetchCryptoCandle, binanceSymbol,
 } from '../services/levels.js';
 import { buildAnalysis, freshHooks, scoreLines, DISCLAIMERS } from '../services/marketScript.js';
 import { buildScene, drawMarketFrame, drawMarketCard } from '../services/marketCard.js';
@@ -180,6 +181,8 @@ export default function Market() {
   const [hooks, setHooks] = useState(null);
   const [hookBusy, setHookBusy] = useState(false);
   const [hookErr, setHookErr] = useState('');
+  const [fetching, setFetching] = useState(false);
+  const [fetchNote, setFetchNote] = useState('');
 
   const [song, setSong] = useState(null);
   const [songStart, setSongStart] = useState('0');
@@ -230,10 +233,39 @@ export default function Market() {
       prev: '',
     }));
     setMade(null);
+    setFetchNote('');
+    setErr(''); // an error about the old candle no longer applies
   }, [candleKey]);
 
   const invalidate = () => { setMade(null); setVideo(null); setPhase('idle'); setHooks(null); };
-  const setField = (k, v) => { setFields(f => ({ ...f, [k]: v })); invalidate(); };
+  const setField = (k, v) => { setFields(f => ({ ...f, [k]: v })); setFetchNote(''); invalidate(); };
+
+  // Crypto: pull the real candle (and the one before, for the % change) from Binance.
+  const fillFromBinance = async () => {
+    setErr(''); setFetchNote('');
+    if (instId === 'CUSTOM' && !customName.trim()) { setErr(CUSTOM_ERR.CRYPTO); return; }
+    const key = candleKey;
+    const when = tf === 'W' ? `the ${weekLabel(dates.candle, 'CRYPTO')} week` : dayLabel(dates.candle);
+    setFetching(true);
+    const r = await fetchCryptoCandle(inst, tf, dates.candle);
+    setFetching(false);
+    if (lastKey.current !== key) return; // a different coin or date was picked meanwhile
+    if (r.error === 'open') {
+      setErr(tf === 'W'
+        ? "That week's candle hasn't closed yet. Weekly crypto candles close Monday 5:30 AM IST, so pick an earlier week."
+        : `The ${when} candle hasn't closed yet. Daily crypto candles close at 5:30 AM IST, so pick an earlier day.`);
+    } else if (r.error === 'symbol') {
+      setErr(`Binance has no ${r.symbol || 'such'} pair. Check the coin name, or type the numbers from TradingView.`);
+    } else if (r.error === 'missing') {
+      setErr(`Binance has no ${r.symbol} candle for ${when}. The coin may not have been listed yet.`);
+    } else if (r.error) {
+      setErr("Couldn't reach Binance from this phone right now. Type the four numbers from TradingView instead.");
+    } else {
+      setFields(f => ({ ...f, ...r.candle, prev: r.prev || f.prev || '' }));
+      invalidate();
+      setFetchNote(`✓ Real ${r.symbol} ${tf === 'W' ? 'weekly' : 'daily'} candle for ${when}, straight from Binance (the same numbers TradingView shows). Now tap Make the analysis.`);
+    }
+  };
   const pickFormat = id => {
     setFormat(id);
     const d = defaultDates(id, group);
@@ -264,6 +296,11 @@ export default function Market() {
 
   // ── make the analysis ──
   const compute = (opts = {}) => {
+    if (['o', 'h', 'l', 'c'].every(k => !String(fields[k] ?? '').trim())) {
+      return { error: group === 'CRYPTO'
+        ? 'The four boxes are empty: the grey numbers are only examples. Tap the Binance button above the boxes, or type the numbers from TradingView.'
+        : 'The four boxes are empty: the grey numbers are only examples. Type the real candle from TradingView, or paste all four numbers into one box.' };
+    }
     const parsed = parseCandle(fields);
     if (parsed.error) return { error: parsed.error };
     if (instId === 'CUSTOM' && !customName.trim()) return { error: CUSTOM_ERR[group] };
@@ -432,6 +469,7 @@ export default function Market() {
 
   const dateLabelFor = s => (tf === 'W' ? `wk ${weekLabel(s, group)}` : dayLabel(s));
   const busy = phase === 'recording';
+  const binSym = group === 'CRYPTO' && (instId !== 'CUSTOM' || customName.trim()) ? binanceSymbol(inst) : null;
   const ex = inst.ex ? inst.ex.map(String) : NIFTY_EX;
   const candleHelp = group === 'US'
     ? (instId === 'CUSTOM'
@@ -529,22 +567,32 @@ export default function Market() {
           </p>
           {candleHelp && <p className="text-[11px] text-white/35 leading-snug -mt-1">{candleHelp}</p>}
           <div className="grid grid-cols-2 gap-2">
-            <label className="block">
+            <label className="block min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">{tf === 'W' ? 'Week starting' : 'Candle date'}</span>
               <input type="date" value={dates.candle} onChange={e => { if (e.target.value) { pickCandleDate(e.target.value); invalidate(); } }}
                 className="input-field text-base py-2 mt-1" />
             </label>
-            <label className="block">
+            <label className="block min-w-0">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">Levels for</span>
               <input type="date" value={dates.forDate} onChange={e => { if (e.target.value) { setDates(d => ({ ...d, forDate: e.target.value })); invalidate(); } }}
                 className="input-field text-base py-2 mt-1" />
             </label>
           </div>
+          {group === 'CRYPTO' && (
+            <div className="space-y-1">
+              <button onClick={fillFromBinance} disabled={fetching || busy}
+                className="w-full py-2.5 rounded-xl text-xs font-bold border border-amber-400/40 bg-amber-400/10 text-amber-200 flex items-center justify-center gap-1.5">
+                {fetching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
+                Fill the real {tf === 'W' ? 'weekly' : 'daily'} candle from Binance{binSym ? ` (${binSym})` : ''}
+              </button>
+              {fetchNote && <p className="text-[11px] text-emerald-300/90 leading-snug">{fetchNote}</p>}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-2">
-            <NumField label="Open" value={fields.o} onChange={v => setField('o', v)} onPaste={onPaste} placeholder={ex[0]} />
-            <NumField label="High" value={fields.h} onChange={v => setField('h', v)} onPaste={onPaste} placeholder={ex[1]} />
-            <NumField label="Low" value={fields.l} onChange={v => setField('l', v)} onPaste={onPaste} placeholder={ex[2]} />
-            <NumField label="Close" value={fields.c} onChange={v => setField('c', v)} onPaste={onPaste} placeholder={ex[3]} />
+            <NumField label="Open" value={fields.o} onChange={v => setField('o', v)} onPaste={onPaste} placeholder={`e.g. ${ex[0]}`} />
+            <NumField label="High" value={fields.h} onChange={v => setField('h', v)} onPaste={onPaste} placeholder={`e.g. ${ex[1]}`} />
+            <NumField label="Low" value={fields.l} onChange={v => setField('l', v)} onPaste={onPaste} placeholder={`e.g. ${ex[2]}`} />
+            <NumField label="Close" value={fields.c} onChange={v => setField('c', v)} onPaste={onPaste} placeholder={`e.g. ${ex[3]}`} />
           </div>
           <NumField label={`Previous ${tf === 'W' ? 'week' : 'day'} close (optional, for the % change)`} value={fields.prev}
             onChange={v => setField('prev', v)} placeholder={autoPrev ? `auto: ${autoPrev}` : inst.ex ? `e.g. ${inst.ex[0]}` : 'e.g. 25648.50'} />

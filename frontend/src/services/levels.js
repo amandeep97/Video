@@ -409,6 +409,64 @@ export function weekLabel(mon, group = 'IN') {
 
 export const yearOf = s => toDate(s).getUTCFullYear();
 
+// ── real crypto candles, one tap ─────────────────────────────────────────────
+// Binance's free public market data: the same candles TradingView shows for
+// BINANCE:BTCUSDT (daily = 00:00 UTC, weekly = Monday 00:00 UTC). No key, no
+// account, and only the symbol and date are sent.
+const BINANCE_HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com'];
+
+export function binanceSymbol(inst) {
+  if (inst?.tv?.startsWith('BINANCE:')) return inst.tv.slice(8);
+  const s = String(inst?.name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (!s) return null;
+  return s.length > 4 && /(USDT|USDC|FDUSD|BTC|ETH)$/.test(s) ? s : `${s}USDT`;
+}
+
+// "45937.50000000" → "45937.5"
+const cleanNum = v => {
+  const t = String(v);
+  return t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t;
+};
+
+export async function fetchCryptoCandle(inst, tf, candleDate, { now = Date.now(), timeoutMs = 8000 } = {}) {
+  const symbol = binanceSymbol(inst);
+  if (!symbol) return { error: 'symbol', symbol: '' };
+  const step = (tf === 'W' ? 7 : 1) * DAY;
+  const start = Date.parse(`${candleDate}T00:00:00Z`);
+  if (!Number.isFinite(start)) return { error: 'missing', symbol };
+  if (start + step > now) return { error: 'open', symbol }; // today's (or a future) candle hasn't closed yet
+  const qs = `symbol=${encodeURIComponent(symbol)}&interval=${tf === 'W' ? '1w' : '1d'}&startTime=${start - step}&limit=2`;
+  for (const host of BINANCE_HOSTS) {
+    let rows;
+    try {
+      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+      let r;
+      try { r = await fetch(`${host}/api/v3/klines?${qs}`, ctrl ? { signal: ctrl.signal } : {}); } finally { if (timer) clearTimeout(timer); }
+      if (r.status === 400) {
+        const j = await r.json().catch(() => ({}));
+        if (/symbol/i.test(j?.msg || '')) return { error: 'symbol', symbol };
+        continue;
+      }
+      if (!r.ok) continue;
+      rows = await r.json();
+    } catch {
+      continue; // blocked, offline or timed out: try the other host
+    }
+    if (!Array.isArray(rows)) continue;
+    const bar = rows.find(k => Number(k[0]) === start);
+    if (!bar) return { error: 'missing', symbol };
+    if (Number(bar[6]) >= now) return { error: 'open', symbol };
+    const prev = rows.find(k => Number(k[0]) === start - step);
+    return {
+      symbol,
+      candle: { o: cleanNum(bar[1]), h: cleanNum(bar[2]), l: cleanNum(bar[3]), c: cleanNum(bar[4]) },
+      prev: prev ? cleanNum(prev[4]) : null,
+    };
+  }
+  return { error: 'network', symbol };
+}
+
 // ── history: every analysis is saved so the next one can check it ───────────
 const HIST = 'mkt_history';
 

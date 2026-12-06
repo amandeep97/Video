@@ -7,6 +7,19 @@
     box-sizing: border-box;
   }
 
+  /* iPhone Safari gives date boxes a fixed native width that spills out of
+     narrow columns; this lets them shrink to their column like any input. */
+  input[type='date'] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    min-width: 0;
+    min-height: 2.75rem;
+  }
+  input[type='date']::-webkit-date-and-time-value {
+    text-align: left;
+  }
+
   body {
     @apply bg-dark-950 text-white;
     font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
