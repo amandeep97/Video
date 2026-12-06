@@ -1,0 +1,650 @@
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft, CandlestickChart, Loader2, Film, Download, Share2, Check, Copy, AlertCircle,
+  Youtube, Instagram, Music, Sparkles, ChevronDown, Image as ImageIcon, Play, ShieldCheck,
+  Rocket, History, X, Settings2,
+} from 'lucide-react';
+import {
+  INSTRUMENTS, FORMATS, instrumentFor, computeLevels, cprType, parseCandle, parsePastedCandle, parseNum,
+  defaultDates, suggestFormat, nextWeekday, weekStart, addDays, dayLabel, weekLabel, entryId, saveEntry, getHistory, historyFor, levelsMadeFor,
+  previousClose, typicalRangePct, checkLevels, trackStats, fmtPrice, deleteEntry,
+} from '../services/levels.js';
+import { buildAnalysis, freshHooks, scoreLines, DEFAULT_DISCLAIMER } from '../services/marketScript.js';
+import { buildScene, drawMarketFrame, drawMarketCard } from '../services/marketCard.js';
+import { W, H, recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
+import { saveVideo, loadVideo } from '../services/videoStore.js';
+import { hasValidKey } from '../services/api.js';
+
+const DRAFT = 'mkt_draft';
+const ls = k => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const loadDraft = () => { try { return JSON.parse(ls(DRAFT) || 'null'); } catch { return null; } };
+const FRESH_MS = 6 * 3600 * 1000; // after this, start a new analysis instead of restoring the last one
+const EMPTY = { o: '', h: '', l: '', c: '', prev: '', gift: '', giftSign: '+' };
+
+function useCopy() {
+  const [copied, setCopied] = useState('');
+  const copy = (text, label) => {
+    navigator.clipboard?.writeText(text).then(() => { setCopied(label); setTimeout(() => setCopied(''), 1800); }).catch(() => {});
+  };
+  return [copied, copy];
+}
+
+function CopyRow({ label, text, copied, copy, id }) {
+  return (
+    <button onClick={() => copy(text, id)}
+      className="flex-1 py-2 rounded-xl text-xs font-semibold bg-white/5 border border-white/10 text-white/70 flex items-center justify-center gap-1.5">
+      {copied === id ? <Check className="w-3.5 h-3.5 text-green-400" /> : <Copy className="w-3.5 h-3.5" />} {label}
+    </button>
+  );
+}
+
+function Chip({ on, onClick, children }) {
+  return (
+    <button onClick={onClick}
+      className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-all ${on ? 'bg-emerald-500/20 border-emerald-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>
+      {children}
+    </button>
+  );
+}
+
+function NumField({ label, value, onChange, onPaste, placeholder }) {
+  return (
+    <label className="block">
+      <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">{label}</span>
+      <input value={value} onChange={e => onChange(e.target.value)} onPaste={onPaste} inputMode="decimal"
+        placeholder={placeholder} className="input-field text-base py-2.5 mt-1 font-mono" />
+    </label>
+  );
+}
+
+// ── posting ─────────────────────────────────────────────────────────────────
+function PostVideo({ blob, an, fileBase }) {
+  const [platform, setPlatform] = useState('youtube');
+  const [titleIdx, setTitleIdx] = useState(0);
+  const [copied, copy] = useCopy();
+  const [err, setErr] = useState('');
+  const url = useMemo(() => URL.createObjectURL(blob), [blob]);
+  useEffect(() => () => URL.revokeObjectURL(url), [url]);
+  const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+  const fileName = `${fileBase}.${ext}`;
+  const title = an.titles[titleIdx];
+
+  const share = async () => {
+    setErr('');
+    const file = new File([blob], fileName, { type: blob.type });
+    copy(platform === 'youtube' ? title : an.igCaption, platform === 'youtube' ? 'title' : 'caption');
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); }
+      catch (e) { if (e.name !== 'AbortError') setErr('Sharing failed — use Download instead.'); }
+    } else {
+      setErr("This browser can't share files directly — tap Download, then upload it from your gallery.");
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-green-500/20 bg-green-500/5 p-4 space-y-3">
+      <p className="text-xs font-bold text-green-300 uppercase tracking-widest flex items-center gap-1.5"><Share2 className="w-3.5 h-3.5" /> Post it</p>
+      <div className="flex gap-1.5">
+        {[{ id: 'youtube', label: 'YouTube Shorts', icon: Youtube }, { id: 'instagram', label: 'Instagram Reels', icon: Instagram }].map(p => (
+          <button key={p.id} onClick={() => setPlatform(p.id)}
+            className={`flex-1 py-2 rounded-xl text-xs font-semibold border flex items-center justify-center gap-1.5 ${platform === p.id ? 'bg-brand-500/20 border-brand-500/50 text-white' : 'bg-white/5 border-white/10 text-white/50'}`}>
+            <p.icon className="w-3.5 h-3.5" /> {p.label}
+          </button>
+        ))}
+      </div>
+      {platform === 'youtube' ? (
+        <div className="space-y-1.5">
+          <p className="text-xs text-white/40">Pick a title</p>
+          {an.titles.map((t, i) => (
+            <button key={i} onClick={() => setTitleIdx(i)}
+              className={`w-full text-left text-xs p-2.5 rounded-xl border ${titleIdx === i ? 'border-brand-500/50 bg-brand-500/10 text-white' : 'border-white/10 bg-black/20 text-white/60'}`}>{t}</button>
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-black/20 p-2.5 text-xs text-white/70 whitespace-pre-wrap max-h-40 overflow-y-auto">{an.igCaption}</div>
+      )}
+      <button onClick={share} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+        <Share2 className="w-4 h-4" /> Share video {platform === 'youtube' ? '+ copy title' : '+ copy caption'}
+      </button>
+      <p className="text-[11px] text-white/40 leading-snug">
+        Pick <b className="text-white/60">{platform === 'youtube' ? 'YouTube' : 'Instagram'}</b> in the share sheet and paste — the {platform === 'youtube' ? 'title' : 'caption'} is already copied.
+        {platform === 'youtube' && ' Then come back for the description and the pinned comment.'}
+      </p>
+      <div className="flex gap-2">
+        {platform === 'youtube' && <CopyRow label="Description" text={an.description} copied={copied} copy={copy} id="desc" />}
+        <CopyRow label="Pinned comment" text={an.pinned} copied={copied} copy={copy} id="pin" />
+        <a href={url} download={fileName}
+          className="flex-1 py-2 rounded-xl text-xs font-semibold bg-white/5 border border-white/10 text-white/70 flex items-center justify-center gap-1.5">
+          <Download className="w-3.5 h-3.5" /> Download
+        </a>
+      </div>
+      {copied === 'title' && <p className="text-xs text-green-300 flex items-center gap-1"><Check className="w-3.5 h-3.5" /> Title copied</p>}
+      {copied === 'caption' && <p className="text-xs text-green-300 flex items-center gap-1"><Check className="w-3.5 h-3.5" /> Caption copied</p>}
+      {err && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{err}</p>}
+      {ext === 'webm' && <p className="text-[11px] text-white/35">This browser made a .webm file — YouTube takes it; for Instagram, make it on iPhone Safari (MP4).</p>}
+    </div>
+  );
+}
+
+// ── page ────────────────────────────────────────────────────────────────────
+export default function Market() {
+  const navigate = useNavigate();
+  const saved = useRef(loadDraft()).current;
+  // Restore the work in progress only if it's recent; otherwise start fresh
+  // (but remember which index you post).
+  const draft = saved && Date.now() - (saved.at || 0) < FRESH_MS ? saved : null;
+
+  const [format, setFormat] = useState(() => draft?.format || suggestFormat());
+  const [instId, setInstId] = useState(saved?.instId || 'NIFTY');
+  const [customName, setCustomName] = useState(saved?.customName || '');
+  const [dates, setDates] = useState(() => draft?.dates || (({ candle, forDate }) => ({ candle, forDate }))(defaultDates(draft?.format || suggestFormat())));
+  const [fields, setFields] = useState(() => ({ ...EMPTY, ...(draft?.fields || {}) }));
+  const [style, setStyle] = useState(() => ls('mkt_style') || 'mix');
+  const [handle, setHandle] = useState(() => ls('mkt_handle') || '');
+  const [disclaimer, setDisclaimer] = useState(() => ls('mkt_disclaimer') || DEFAULT_DISCLAIMER);
+  const [showSetup, setShowSetup] = useState(() => !ls('mkt_handle'));
+  const [made, setMade] = useState(null);
+  const [linesText, setLinesText] = useState('');
+  const [err, setErr] = useState('');
+  const [histV, setHistV] = useState(0);
+
+  const [hooks, setHooks] = useState(null);
+  const [hookBusy, setHookBusy] = useState(false);
+  const [hookErr, setHookErr] = useState('');
+
+  const [song, setSong] = useState(null);
+  const [songStart, setSongStart] = useState('0');
+  const [phase, setPhase] = useState('idle'); // idle | preview | recording | done
+  const [progress, setProgress] = useState(0);
+  const [video, setVideo] = useState(null);
+  const [vErr, setVErr] = useState('');
+  const [cardBlob, setCardBlob] = useState(null);
+  const [copied, copy] = useCopy();
+  const [openGuide, setOpenGuide] = useState(false);
+  const [openGrow, setOpenGrow] = useState(false);
+
+  const canvasRef = useRef(null);
+  const resultsRef = useRef(null);
+  const stopPreview = useRef(false);
+
+  const inst = useMemo(() => instrumentFor(instId, customName), [instId, customName]);
+  const fmtDef = FORMATS.find(f => f.id === format);
+  const tf = fmtDef.tf;
+  const candleKey = entryId(inst.key, tf, dates.candle);
+  const autoPrev = useMemo(() => previousClose(inst.key, tf, dates.candle), [inst.key, tf, dates.candle, histV]);
+
+  // Settings persist.
+  useEffect(() => { lsSet('mkt_style', style); }, [style]);
+  useEffect(() => { lsSet('mkt_handle', handle); }, [handle]);
+  useEffect(() => { lsSet('mkt_disclaimer', disclaimer); }, [disclaimer]);
+
+  // A different candle (instrument, timeframe or date): fill it from history or clear it.
+  const lastKey = useRef(candleKey);
+  useEffect(() => {
+    if (lastKey.current === candleKey) return;
+    lastKey.current = candleKey;
+    const e = getHistory().find(x => x.id === candleKey);
+    setFields(f => ({
+      ...f,
+      ...(e ? { o: String(e.candle.o), h: String(e.candle.h), l: String(e.candle.l), c: String(e.candle.c) } : { o: '', h: '', l: '', c: '' }),
+      prev: '',
+    }));
+    setMade(null);
+  }, [candleKey]);
+
+  const invalidate = () => { setMade(null); setVideo(null); setPhase('idle'); setHooks(null); };
+  const setField = (k, v) => { setFields(f => ({ ...f, [k]: v })); invalidate(); };
+  const pickFormat = id => {
+    setFormat(id);
+    const d = defaultDates(id);
+    setDates({ candle: d.candle, forDate: d.forDate });
+    invalidate();
+  };
+  // Changing the candle moves "levels for" to the next session too.
+  const pickCandleDate = v => {
+    const candle = tf === 'W' ? weekStart(v) : v;
+    setDates({ candle, forDate: tf === 'W' ? addDays(candle, 7) : nextWeekday(candle) });
+  };
+  const onPaste = e => {
+    const got = parsePastedCandle(e.clipboardData?.getData('text'));
+    if (got) { e.preventDefault(); setFields(f => ({ ...f, ...got })); invalidate(); }
+  };
+
+  // ── make the analysis ──
+  const compute = (opts = {}) => {
+    const parsed = parseCandle(fields);
+    if (parsed.error) return { error: parsed.error };
+    if (instId === 'CUSTOM' && !customName.trim()) return { error: 'Type the stock or index name first.' };
+    const candle = parsed.candle;
+    const typedPrev = parseNum(fields.prev);
+    const prevClose = typedPrev > 0 ? typedPrev : autoPrev;
+    if (!opts.quiet && prevClose && Math.abs(candle.c / prevClose - 1) > 0.08) {
+      return { error: `Close ${fmtPrice(candle.c)} is ${(Math.abs(candle.c / prevClose - 1) * 100).toFixed(1)}% away from the previous close ${fmtPrice(prevClose)} — check for a typo, or clear the previous close.` };
+    }
+    const giftNum = parseNum(fields.gift);
+    const gift = format === 'P' && Number.isFinite(giftNum) ? (fields.giftSign === '−' ? -giftNum : giftNum) : null;
+    const lv = computeLevels(candle);
+    const typical = inst.id === 'CUSTOM' ? (typicalRangePct(inst.key, tf) || ((candle.h - candle.l) / candle.c) * 100) : null;
+    const type = cprType(lv.width, inst.id, tf, typical);
+    const madeFor = levelsMadeFor(inst.key, tf, dates.candle);
+    const check = madeFor ? checkLevels(madeFor, candle) : null;
+    const id = candleKey;
+    return { input: { inst, format, tf, candleDate: dates.candle, forDate: dates.forDate, candle, prevClose: prevClose || null, gift, lv, type, check, id } };
+  };
+
+  const make = () => {
+    setErr('');
+    const r = compute();
+    if (r.error) { setErr(r.error); return; }
+    const { input } = r;
+    saveEntry({
+      id: input.id, instKey: inst.key, name: inst.name, tf, candleDate: input.candleDate, forDate: input.forDate,
+      candle: input.candle, prevClose: input.prevClose, lv: input.lv, type: input.type, check: input.check, at: Date.now(),
+    });
+    setHistV(v => v + 1);
+    const an = buildAnalysis({ ...input, style, disclaimer });
+    setMade(input);
+    setLinesText(an.lines.join('\n'));
+    setVideo(null); setPhase('idle'); setHooks(null);
+    setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+  };
+
+  const an = useMemo(() => (made ? buildAnalysis({ ...made, style, disclaimer }) : null), [made, style, disclaimer]);
+
+  // Style switch rewrites the lines.
+  const lastStyle = useRef(style);
+  useEffect(() => {
+    if (lastStyle.current === style) return;
+    lastStyle.current = style;
+    if (an) { setLinesText(an.lines.join('\n')); setVideo(null); setPhase('idle'); }
+  }, [style, an]);
+
+  // Restore the last session after a reload (iOS drops tabs in the background).
+  useEffect(() => {
+    if (!draft?.made) return;
+    const r = compute({ quiet: true });
+    if (r.error) return;
+    setMade(r.input);
+    if (draft.linesText) setLinesText(draft.linesText);
+    loadVideo(`mkt:${r.input.id}`).then(b => { if (b && draft.videoFor === r.input.id) { setVideo(b); setPhase('done'); } });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    lsSet(DRAFT, JSON.stringify({ at: Date.now(), format, instId, customName, dates, fields, made: !!made, linesText, videoFor: video && made ? made.id : null }));
+  }, [format, instId, customName, dates, fields, made, linesText, video]);
+
+  const lines = useMemo(() => linesText.split('\n').map(s => s.trim()).filter(Boolean), [linesText]);
+
+  const scene = useMemo(() => {
+    if (!made || !an || !lines.length) return null;
+    const marker = made.format === 'P' && an.io != null
+      ? { label: 'Indicated open', v: an.io }
+      : { label: made.tf === 'W' ? 'Week close' : 'Close', v: made.candle.c };
+    return buildScene({
+      inst: made.inst, format: made.format, type: made.type, lv: made.lv, candle: made.candle, lines,
+      handle: handle.trim(), disclaimer, marker, cardDate: an.cardDate, srcLabel: an.srcLabel, tag: an.cardTag,
+    });
+  }, [made, an, lines, handle, disclaimer]);
+
+  // Still card on the preview canvas + a PNG ready to share.
+  useEffect(() => {
+    setCardBlob(null); // never share a card from the previous analysis
+    if (!scene || phase === 'recording' || phase === 'preview') return;
+    const c = canvasRef.current;
+    if (c) drawMarketCard(c.getContext('2d'), scene);
+    const t = setTimeout(() => {
+      const off = document.createElement('canvas');
+      off.width = W; off.height = H;
+      drawMarketCard(off.getContext('2d'), scene);
+      off.toBlob(b => setCardBlob(b), 'image/png');
+    }, 350);
+    return () => clearTimeout(t);
+  }, [scene, phase]);
+
+  const preview = () => {
+    if (!scene) return;
+    if (phase === 'preview') { stopPreview.current = true; return; }
+    stopPreview.current = false;
+    setPhase('preview');
+    const ctx = canvasRef.current.getContext('2d');
+    const t0 = performance.now();
+    const tick = () => {
+      const t = (performance.now() - t0) / 1000;
+      if (stopPreview.current || t >= scene.total) { setPhase(video ? 'done' : 'idle'); return; }
+      drawMarketFrame(ctx, t, scene);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+
+  const makeVideo = async () => {
+    if (!scene) return;
+    setVErr('');
+    if (!canRecord()) { setVErr("This browser can't record video. Use Safari on iPhone (iOS 14.3 or newer) or Chrome."); return; }
+    stopPreview.current = true;
+    const audioCtx = song ? prepareAudio() : null; // created inside the tap so iOS allows sound
+    setPhase('recording'); setProgress(0); setVideo(null);
+    try {
+      const blob = await recordCanvas(canvasRef.current, (ctx, t) => drawMarketFrame(ctx, t, scene), scene.total, {
+        audioCtx, songFile: song, songStart: Math.max(0, parseNum(songStart) || 0), onProgress: setProgress,
+      });
+      if (!blob.size) throw new Error('The recording came out empty — keep this screen open while it records, then try again.');
+      setVideo(blob);
+      setPhase('done');
+      saveVideo(`mkt:${made.id}`, blob);
+    } catch (e) {
+      setVErr(e.message || 'Recording failed — try again.');
+      setPhase('idle');
+    } finally {
+      try { audioCtx?.close(); } catch {}
+    }
+  };
+
+  const shareCard = async () => {
+    if (!cardBlob) return;
+    const file = new File([cardBlob], `${inst.short.replace(/\s+/g, '-')}-${made.forDate}-levels.png`, { type: 'image/png' });
+    if (navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); } catch {}
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(cardBlob); a.download = file.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }
+  };
+
+  const getHooks = async () => {
+    setHookErr(''); setHookBusy(true);
+    try {
+      const r = await freshHooks(an, style);
+      setHooks(r);
+      if (!r.hooks.length) setHookErr('Every AI hook failed the safety check (wrong numbers or advice words) — tap again.');
+    } catch (e) { setHookErr(e.message || 'AI failed — tap again.'); }
+    setHookBusy(false);
+  };
+  const applyHook = h => {
+    const rest = linesText.split('\n').slice(1);
+    setLinesText([h, ...rest].join('\n'));
+    setVideo(null); setPhase('idle');
+  };
+
+  // ── track record ──
+  const hist = useMemo(() => historyFor(inst.key, tf), [inst.key, tf, histV]);
+  const stats = useMemo(() => trackStats(inst.key, tf), [inst.key, tf, histV]);
+  const resultFor = e => hist.find(x => x.candleDate === e.forDate && x.check);
+
+  const dateLabelFor = s => (tf === 'W' ? `wk ${weekLabel(s)}` : dayLabel(s));
+  const busy = phase === 'recording';
+
+  return (
+    <div className="min-h-screen bg-dark-950 bg-grid pb-16">
+      <nav className="sticky top-0 z-40 bg-dark-950/80 backdrop-blur-xl border-b border-white/10">
+        <div className="max-w-2xl mx-auto px-4 h-16 flex items-center gap-3">
+          <button onClick={() => navigate('/')} className="w-9 h-9 rounded-xl bg-white/5 hover:bg-white/10 flex items-center justify-center text-white/60">
+            <ArrowLeft className="w-5 h-5" />
+          </button>
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-600 flex items-center justify-center">
+            <CandlestickChart className="w-5 h-5 text-white" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-base font-black text-white leading-tight">Market Analysis</p>
+            <p className="text-[11px] text-white/40 leading-tight">Faceless trading Shorts · real levels · no voice</p>
+          </div>
+          <button onClick={() => setShowSetup(s => !s)} title="Channel setup"
+            className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/60">
+            <Settings2 className="w-4 h-4" />
+          </button>
+        </div>
+      </nav>
+
+      <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+        {showSetup && (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+            <p className="text-xs font-bold text-white/70 uppercase tracking-widest">Channel setup</p>
+            <input value={handle} onChange={e => setHandle(e.target.value)} placeholder="@yourtradingchannel (shown on every video)"
+              className="input-field text-base py-2.5" />
+            <div>
+              <p className="text-[11px] text-white/40 mb-1.5">Language on screen</p>
+              <div className="flex gap-1.5">
+                <Chip on={style === 'mix'} onClick={() => setStyle('mix')}>English + little Hindi</Chip>
+                <Chip on={style === 'en'} onClick={() => setStyle('en')}>Only English</Chip>
+              </div>
+            </div>
+            <div>
+              <p className="text-[11px] text-white/40 mb-1.5">Disclaimer (printed on every video and description)</p>
+              <textarea value={disclaimer} onChange={e => setDisclaimer(e.target.value)} rows={2} className="input-field text-sm" />
+            </div>
+            <button onClick={() => setShowSetup(false)} className="btn-secondary w-full py-2 text-xs">Done</button>
+          </div>
+        )}
+
+        {/* 1. what */}
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+          <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest">1 · What are we posting?</p>
+          <div className="flex flex-wrap gap-1.5">
+            {FORMATS.map(f => <Chip key={f.id} on={format === f.id} onClick={() => pickFormat(f.id)}>{f.label}</Chip>)}
+          </div>
+          <p className="text-[11px] text-white/40 -mt-1">⏰ {fmtDef.when}</p>
+          <div className="flex flex-wrap gap-1.5">
+            {INSTRUMENTS.map(i => (
+              <Chip key={i.id} on={instId === i.id} onClick={() => { setInstId(i.id); invalidate(); }}>{i.id === 'CUSTOM' ? 'Other…' : i.name}</Chip>
+            ))}
+          </div>
+          {instId === 'CUSTOM' && (
+            <input value={customName} onChange={e => { setCustomName(e.target.value); invalidate(); }} placeholder="Name, e.g. RELIANCE"
+              className="input-field text-base py-2.5" />
+          )}
+        </div>
+
+        {/* 2. candle */}
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+          <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest">2 · Type the {tf === 'W' ? 'weekly' : 'daily'} candle</p>
+          <p className="text-[11px] text-white/45 leading-snug">
+            TradingView app → {inst.name || 'your symbol'} → chart set to <b className="text-white/70">{tf === 'W' ? '1W' : '1D'}</b> → press and hold the {format === 'P' ? "previous session's" : tf === 'W' ? 'last finished weekly' : "day's"} candle → copy the O, H, L, C numbers at the top. Pasting all four into any box works too.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">{tf === 'W' ? 'Week starting' : 'Candle date'}</span>
+              <input type="date" value={dates.candle} onChange={e => { if (e.target.value) { pickCandleDate(e.target.value); invalidate(); } }}
+                className="input-field text-base py-2 mt-1" />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">Levels for</span>
+              <input type="date" value={dates.forDate} onChange={e => { if (e.target.value) { setDates(d => ({ ...d, forDate: e.target.value })); invalidate(); } }}
+                className="input-field text-base py-2 mt-1" />
+            </label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <NumField label="Open" value={fields.o} onChange={v => setField('o', v)} onPaste={onPaste} placeholder="25677.65" />
+            <NumField label="High" value={fields.h} onChange={v => setField('h', v)} onPaste={onPaste} placeholder="25802.65" />
+            <NumField label="Low" value={fields.l} onChange={v => setField('l', v)} onPaste={onPaste} placeholder="25457.15" />
+            <NumField label="Close" value={fields.c} onChange={v => setField('c', v)} onPaste={onPaste} placeholder="25698.90" />
+          </div>
+          <NumField label={`Previous ${tf === 'W' ? 'week' : 'day'} close (optional, for the % change)`} value={fields.prev}
+            onChange={v => setField('prev', v)} placeholder={autoPrev ? `auto: ${autoPrev}` : 'e.g. 25648.50'} />
+          {format === 'P' && (
+            <div>
+              <span className="text-[11px] font-bold uppercase tracking-wider text-white/40">
+                {inst.id === 'NIFTY' ? 'GIFT Nifty change now (points, optional)' : 'Expected move at open (points, optional)'}
+              </span>
+              <div className="flex gap-2 mt-1">
+                <button onClick={() => setField('giftSign', fields.giftSign === '−' ? '+' : '−')}
+                  className={`w-14 rounded-2xl border text-lg font-black ${fields.giftSign === '−' ? 'border-red-500/40 bg-red-500/15 text-red-300' : 'border-green-500/40 bg-green-500/15 text-green-300'}`}>
+                  {fields.giftSign}
+                </button>
+                <input value={fields.gift} onChange={e => setField('gift', e.target.value)} inputMode="decimal" placeholder="45"
+                  className="input-field text-base py-2.5 font-mono flex-1" />
+              </div>
+              <p className="text-[11px] text-white/35 mt-1">From any market app, e.g. “GIFT Nifty +45”. Tap the sign to switch to minus.</p>
+            </div>
+          )}
+          {err && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{err}</p>}
+          <button onClick={make} disabled={busy} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+            <CandlestickChart className="w-4 h-4" /> Make the analysis
+          </button>
+        </div>
+
+        {/* 3. result */}
+        {made && an && (
+          <div ref={resultsRef} className="space-y-4 scroll-mt-20">
+            <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/5 p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-bold text-emerald-300 uppercase tracking-widest flex-1">3 · Levels for {made.tf === 'W' ? `week ${weekLabel(made.forDate)}` : dayLabel(made.forDate)}</p>
+                <span className="text-[10px] font-bold px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 uppercase">{made.type} CPR</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 text-center">
+                {[['R2', made.lv.r2, 'text-rose-300'], ['R1', made.lv.r1, 'text-rose-300'], ['H4', made.lv.h4, 'text-violet-300'],
+                  ['CPR top', made.lv.top, 'text-amber-300'], ['Pivot', made.lv.p, 'text-white'], ['CPR bottom', made.lv.bot, 'text-amber-300'],
+                  ['S1', made.lv.s1, 'text-emerald-300'], ['S2', made.lv.s2, 'text-emerald-300'], ['L4', made.lv.l4, 'text-violet-300']].map(([k, v, c]) => (
+                  <div key={k} className="rounded-xl bg-black/25 border border-white/5 py-1.5">
+                    <p className="text-[10px] text-white/40 font-semibold">{k}</p>
+                    <p className={`text-sm font-black font-mono ${c}`}>{fmtPrice(v, made.candle.c)}</p>
+                  </div>
+                ))}
+              </div>
+              {an.checks.length > 0 && (
+                <div className="rounded-xl bg-black/25 border border-white/5 p-2.5 text-xs text-white/70 space-y-0.5">
+                  {an.checks.map((c, i) => <p key={i}>{c}</p>)}
+                </div>
+              )}
+              <div className="flex gap-2">
+                <CopyRow label="Copy levels" text={an.levelsText} copied={copied} copy={copy} id="levels" />
+                <CopyRow label="Pinned comment" text={an.pinned} copied={copied} copy={copy} id="pin2" />
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <p className="text-xs font-bold text-white/70 uppercase tracking-widest flex-1">On-screen lines</p>
+                <button onClick={() => { setLinesText(an.lines.join('\n')); setVideo(null); }} className="text-[11px] text-white/40 underline">Reset</button>
+              </div>
+              <textarea value={linesText} onChange={e => { setLinesText(e.target.value); setVideo(null); }} rows={Math.min(12, lines.length + 1)}
+                disabled={busy} className="input-field text-sm leading-relaxed" />
+              <p className="text-[11px] text-white/35">One line per row, shown one at a time. The ladder lights up whichever level a line mentions. Numbers come from your candle — if you edit them, double-check.</p>
+              {hasValidKey() && (
+                <div className="space-y-1.5">
+                  <button onClick={getHooks} disabled={hookBusy || busy} className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5">
+                    {hookBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />} 5 fresh opening hooks (AI, number-checked)
+                  </button>
+                  {hooks?.hooks?.map((h, i) => (
+                    <button key={i} onClick={() => applyHook(h)} className="w-full text-left text-xs p-2.5 rounded-xl border border-white/10 bg-black/20 text-white/75">{h}</button>
+                  ))}
+                  {hooks?.dropped > 0 && <p className="text-[11px] text-white/35">{hooks.dropped} AI {hooks.dropped === 1 ? 'hook was' : 'hooks were'} thrown out — wrong numbers or advice words.</p>}
+                  {hookErr && <p className="text-xs text-amber-300">{hookErr}</p>}
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+              <p className="text-xs font-bold text-white/70 uppercase tracking-widest">4 · The video</p>
+              <div className="flex gap-3 items-start">
+                <canvas ref={canvasRef} width={W} height={H} className="w-36 sm:w-44 rounded-xl border border-white/10 bg-black flex-shrink-0" />
+                <div className="flex-1 space-y-2 min-w-0">
+                  <p className="text-[11px] text-white/45 leading-snug">{lines.length} lines · {scene ? Math.round(scene.total) : 0} s. Levels and text stay clear of the YouTube and Instagram buttons.</p>
+                  <button onClick={preview} disabled={busy || !scene} className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5">
+                    <Play className="w-3.5 h-3.5" /> {phase === 'preview' ? 'Stop preview' : 'Preview'}
+                  </button>
+                  <button onClick={shareCard} disabled={!cardBlob || busy} className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5">
+                    <ImageIcon className="w-3.5 h-3.5" /> Save card (photo)
+                  </button>
+                  <p className="text-[10px] text-white/30 leading-snug">The photo is for Instagram Stories, a post, or a YouTube community post.</p>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
+                <p className="text-[11px] text-white/50 flex items-center gap-1.5"><Music className="w-3.5 h-3.5" /> Background music (optional)</p>
+                <input type="file" accept="audio/*" disabled={busy} onChange={e => { setSong(e.target.files?.[0] || null); setVideo(null); }}
+                  className="block w-full text-xs text-white/60 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-white/10 file:text-white/80" />
+                {song && (
+                  <label className="flex items-center gap-2 text-[11px] text-white/50">Start at
+                    <input value={songStart} onChange={e => setSongStart(e.target.value)} inputMode="decimal" className="input-field text-base py-1 w-20" /> sec
+                  </label>
+                )}
+                <p className="text-[10px] text-white/30 leading-snug">Safer for copyright: leave this empty and add a sound from YouTube's or Instagram's own library while posting.</p>
+              </div>
+
+              <button onClick={makeVideo} disabled={busy || !scene} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+                {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Recording… {Math.round(progress * 100)}%</> : <><Film className="w-4 h-4" /> {video ? 'Make the video again' : 'Make the video'}</>}
+              </button>
+              {busy && <p className="text-[11px] text-amber-300/80">Keep this screen open while it records (about {Math.round(scene.total)} s) — iPhone pauses it in the background.</p>}
+              {vErr && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{vErr}</p>}
+            </div>
+
+            {video && <PostVideo blob={video} an={an} fileBase={`${made.inst.short.replace(/\s+/g, '-')}-${made.forDate}`} />}
+
+            <div className="rounded-2xl border border-white/10 bg-white/5">
+              <button onClick={() => setOpenGuide(o => !o)} className="w-full p-4 flex items-center gap-2 text-left">
+                <CandlestickChart className="w-4 h-4 text-white/50" />
+                <span className="text-xs font-bold text-white/70 uppercase tracking-widest flex-1">Pro touch: real chart clip</span>
+                <ChevronDown className={`w-4 h-4 text-white/40 transition-transform ${openGuide ? 'rotate-180' : ''}`} />
+              </button>
+              {openGuide && (
+                <ol className="px-4 pb-4 space-y-1.5 list-decimal list-inside text-xs text-white/60 leading-snug">
+                  {an.chartGuide.map((s, i) => <li key={i}>{s}</li>)}
+                </ol>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Track record */}
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2">
+          <p className="text-xs font-bold text-white/70 uppercase tracking-widest flex items-center gap-1.5"><History className="w-3.5 h-3.5" /> Track record · {inst.name || 'Other'} {tf === 'W' ? 'weekly' : 'daily'}</p>
+          {stats.cpr.n + stats.open.n > 0 ? (
+            <p className="text-xs text-white/60">
+              {stats.cpr.n > 0 && <>CPR setups played out <b className="text-white">{stats.cpr.hit}/{stats.cpr.n}</b>. </>}
+              {stats.open.n > 0 && <>Open-side rule held <b className="text-white">{stats.open.hit}/{stats.open.n}</b>. </>}
+              Misses stay in the list — showing them is what makes viewers trust you.
+            </p>
+          ) : (
+            <p className="text-xs text-white/45">Each time you type a new candle, the app checks the levels you posted for that session. Post 2 days in a row to see the first check.</p>
+          )}
+          {hist.slice(0, 8).map(e => {
+            const res = resultFor(e);
+            const txt = res ? scoreLines(res.check, { style, tf, ref: e.candle.c }).map(s => s.replace(/^Last (week'?s? )?check: /, '')).join(' · ') : null;
+            return (
+              <div key={e.id} className="rounded-xl bg-black/20 border border-white/5 p-2.5 flex gap-2 items-start">
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs text-white/80 font-semibold">For {dateLabelFor(e.forDate)} <span className="text-white/35 font-normal">· {e.type} CPR · pivot {fmtPrice(e.lv.p, e.candle.c)}</span></p>
+                  <p className="text-[11px] text-white/50 leading-snug">{txt || 'Waiting for that session’s candle.'}</p>
+                </div>
+                <button onClick={() => { deleteEntry(e.id); setHistV(v => v + 1); }} title="Delete" className="text-white/25 hover:text-white/60 p-1"><X className="w-3.5 h-3.5" /></button>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Rules */}
+        <div className="rounded-2xl border border-sky-500/20 bg-sky-500/5 p-4 space-y-2">
+          <p className="text-xs font-bold text-sky-300 uppercase tracking-widest flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" /> Keep the channel safe</p>
+          <p className="text-xs text-white/60 leading-snug">
+            ✅ Levels, scenarios ("above X → Y"), data, and what happened yesterday. These are education.<br />
+            ❌ "Buy/sell", targets or stop-losses for viewers, paid tips, Telegram "premium" groups, profit screenshots, "sure shot". In India, giving recommendations needs SEBI research-analyst registration.<br />
+            The disclaimer is printed on every video and in every description.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-white/5">
+          <button onClick={() => setOpenGrow(o => !o)} className="w-full p-4 flex items-center gap-2 text-left">
+            <Rocket className="w-4 h-4 text-white/50" />
+            <span className="text-xs font-bold text-white/70 uppercase tracking-widest flex-1">How this channel grows</span>
+            <ChevronDown className={`w-4 h-4 text-white/40 transition-transform ${openGrow ? 'rotate-180' : ''}`} />
+          </button>
+          {openGrow && (
+            <ol className="px-4 pb-4 space-y-2 list-decimal list-inside text-xs text-white/60 leading-snug">
+              <li><b className="text-white/80">Same time, every trading day.</b> Tomorrow's levels by 6–8 PM; Opening levels at 8:30 AM if you can; Next week on Sunday. People search “nifty tomorrow levels” every evening, and a daily habit is how the algorithm learns who to show you to.</li>
+              <li><b className="text-white/80">The scorecard is your edge.</b> Most level channels never check their levels. You show the hits and the misses on screen every day. That honesty is what makes people subscribe.</li>
+              <li><b className="text-white/80">Pin the comment.</b> “R1 or S1 first?” gets replies, and replies push the Short.</li>
+              <li><b className="text-white/80">Don't look mass-produced.</b> YouTube doesn't pay channels whose videos are near-identical templates. The app changes the hooks and lines every day and adds the real scorecard. Adding a real chart clip a few times a week helps more.</li>
+              <li><b className="text-white/80">Post the same Short to Instagram Reels,</b> and the card photo to your Story. One analysis gives you three posts.</li>
+              <li><b className="text-white/80">Big days get an extra post:</b> RBI policy, Budget, US Fed, big results, expiry day. That's when searches spike.</li>
+              <li><b className="text-white/80">Give it 90 days</b> of daily posts before you judge the channel. Finance Shorts start slowly and then compound.</li>
+            </ol>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

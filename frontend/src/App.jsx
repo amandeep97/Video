@@ -14,6 +14,7 @@ import Producer from './pages/Producer.jsx';
 import Library from './pages/Library.jsx';
 import Today from './pages/Today.jsx';
 import Make from './pages/Make.jsx';
+import Market from './pages/Market.jsx';
 
 export default function App() {
   return (
@@ -33,6 +34,7 @@ export default function App() {
       <Route path="/youtube" element={<YouTubeStudio />} />
       <Route path="/producer" element={<Producer />} />
       <Route path="/library" element={<Library />} />
+      <Route path="/market" element={<Market />} />
     </Routes>
   );
 }

@@ -269,7 +269,13 @@ export function prepareAudio() {
   return ac;
 }
 
-export async function recordVideo(canvas, scene, { audioCtx, songFile, songStart = 0, onProgress }) {
+export function recordVideo(canvas, scene, opts) {
+  return recordCanvas(canvas, (ctx, t) => drawFrame(ctx, t, scene), scene.total, opts);
+}
+
+// Records any canvas animation: draw(ctx, t) is called every frame for `total`
+// seconds, with an optional song mixed in (faded out at the end).
+export async function recordCanvas(canvas, draw, total, { audioCtx, songFile, songStart = 0, onProgress } = {}) {
   const ctx = canvas.getContext('2d');
   const stream = canvas.captureStream(FPS);
 
@@ -290,13 +296,13 @@ export async function recordVideo(canvas, scene, { audioCtx, songFile, songStart
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = new Promise(r => { rec.onstop = r; });
 
-  drawFrame(ctx, 0, scene);
+  draw(ctx, 0);
   rec.start(250);
   if (src) {
     const now = audioCtx.currentTime;
     gain.gain.setValueAtTime(1, now);
-    gain.gain.setValueAtTime(1, now + scene.total - 0.9);
-    gain.gain.linearRampToValueAtTime(0, now + scene.total);
+    gain.gain.setValueAtTime(1, now + Math.max(0, total - 0.9));
+    gain.gain.linearRampToValueAtTime(0, now + total);
     src.start(now, Math.max(0, Math.min(songStart, src.buffer.duration - 1)));
   }
 
@@ -304,9 +310,9 @@ export async function recordVideo(canvas, scene, { audioCtx, songFile, songStart
   await new Promise(resolve => {
     const tick = () => {
       const t = (performance.now() - t0) / 1000;
-      if (t >= scene.total) { drawFrame(ctx, scene.total - 0.001, scene); resolve(); return; }
-      drawFrame(ctx, t, scene);
-      onProgress?.(t / scene.total);
+      if (t >= total) { draw(ctx, total - 0.001); resolve(); return; }
+      draw(ctx, t);
+      onProgress?.(t / total);
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
