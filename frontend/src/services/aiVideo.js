@@ -274,14 +274,15 @@ export function recordVideo(canvas, scene, opts) {
 }
 
 // Records any canvas animation: draw(ctx, t) is called every frame for `total`
-// seconds, with an optional song mixed in (faded out at the end).
-export async function recordCanvas(canvas, draw, total, { audioCtx, songFile, songStart = 0, onProgress } = {}) {
+// seconds, with an optional song mixed in (faded out at the end). `audioBuffer`
+// is a ready-made soundtrack (e.g. synthesised in the browser) used instead of a song file.
+export async function recordCanvas(canvas, draw, total, { audioCtx, songFile, songStart = 0, audioBuffer, videoBitsPerSecond = 5_000_000, onProgress } = {}) {
   const ctx = canvas.getContext('2d');
   const stream = canvas.captureStream(FPS);
 
   let src = null, gain = null;
-  if (songFile && audioCtx) {
-    const buf = await audioCtx.decodeAudioData(await songFile.arrayBuffer());
+  if ((songFile || audioBuffer) && audioCtx) {
+    const buf = audioBuffer || await audioCtx.decodeAudioData(await songFile.arrayBuffer());
     const dest = audioCtx.createMediaStreamDestination();
     src = audioCtx.createBufferSource();
     src.buffer = buf;
@@ -291,7 +292,7 @@ export async function recordCanvas(canvas, draw, total, { audioCtx, songFile, so
   }
 
   const mimeType = pickMime();
-  const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 5_000_000 });
+  const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond });
   const chunks = [];
   rec.ondataavailable = e => e.data.size && chunks.push(e.data);
   const stopped = new Promise(r => { rec.onstop = r; });

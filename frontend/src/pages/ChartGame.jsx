@@ -1,0 +1,266 @@
+import { useState, useEffect, useRef, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Gamepad2, TrendingUp, TrendingDown, RotateCcw, Volume2,
+} from 'lucide-react';
+import {
+  createGame, loadGameFonts, soundtrackBuffer, postFor, getPosted, markPosted, unmarkPosted, nextGameNumber, LW, LH, TOTAL,
+} from '../services/chartGame.js';
+import { recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
+import { saveVideo, loadVideo } from '../services/videoStore.js';
+import { PostVideo } from '../components/PostVideo.jsx';
+
+const MARKET_ICON = { India: '🇮🇳', US: '🇺🇸', Crypto: '🪙', Forex: '💱', Gold: '✨' };
+
+function AnswerChip({ up }) {
+  return (
+    <span className={`inline-flex items-center gap-1 text-[10px] font-black px-2 py-0.5 rounded-lg ${up ? 'bg-green-500/15 text-green-300' : 'bg-red-500/15 text-red-300'}`}>
+      {up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}{up ? 'UP' : 'DOWN'}
+    </span>
+  );
+}
+
+export default function ChartGame() {
+  const navigate = useNavigate();
+  const [episodes, setEpisodes] = useState(null);
+  const [loadErr, setLoadErr] = useState('');
+  const [posted, setPosted] = useState(getPosted);
+  const [selId, setSelId] = useState(null);
+  const [gameNo, setGameNo] = useState('');
+  const [phase, setPhase] = useState('idle'); // idle | preview | recording | done
+  const [progress, setProgress] = useState(0);
+  const [video, setVideo] = useState(null);
+  const [err, setErr] = useState('');
+  const canvasRef = useRef(null);
+  const gameRef = useRef(null);
+  const stopRef = useRef(null);
+  const videoRef = useRef(null);
+  videoRef.current = video;
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([import('../data/chartGameData.json'), loadGameFonts()])
+      .then(([m]) => { if (alive) setEpisodes(m.default.episodes); })
+      .catch(() => { if (alive) setLoadErr("Couldn't load the chart bank. Check your connection and reload."); });
+    return () => { alive = false; stopRef.current?.(); };
+  }, []);
+
+  const postedIds = useMemo(() => new Set(posted.map(p => p.id)), [posted]);
+  useEffect(() => { // start on the next chart that isn't posted yet
+    if (!episodes || selId) return;
+    setSelId((episodes.find(e => !postedIds.has(e.id)) || episodes[0]).id);
+  }, [episodes, selId, postedIds]);
+
+  const ep = episodes?.find(e => e.id === selId) || null;
+  const postedAs = posted.find(p => p.id === selId);
+  useEffect(() => { if (selId) setGameNo(String(postedAs?.n || nextGameNumber(posted))); }, [selId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = Math.max(1, Math.min(9999, parseInt(gameNo, 10) || 1));
+  const busy = phase === 'recording';
+  const vidKey = ep ? `cg:${ep.id}:${n}` : null;
+  const an = useMemo(() => (ep ? postFor(ep, n) : null), [ep, n]);
+
+  // A fresh player whenever the chart or the game number changes; frame 0 as the poster.
+  useEffect(() => {
+    if (!ep || !canvasRef.current) return;
+    stopRef.current?.();
+    gameRef.current = createGame(canvasRef.current, ep, { gameNo: n });
+    gameRef.current.draw(0);
+  }, [ep, n]);
+
+  // A video made earlier for this chart + number is still there when you come back to post.
+  useEffect(() => {
+    setVideo(null); setPhase('idle'); setErr('');
+    if (!vidKey) return;
+    let alive = true;
+    loadVideo(vidKey).then(b => { if (alive && b) { setVideo(b); setPhase('done'); } });
+    return () => { alive = false; };
+  }, [vidKey]);
+
+  const videoUrl = useMemo(() => (video ? URL.createObjectURL(video) : null), [video]);
+  useEffect(() => () => { if (videoUrl) URL.revokeObjectURL(videoUrl); }, [videoUrl]);
+
+  const preview = () => {
+    if (phase === 'preview') { stopRef.current?.(); return; }
+    const g = gameRef.current;
+    if (!g || busy) return;
+    let ac = null, src = null;
+    try { // created inside the tap so iPhone plays the sound
+      ac = prepareAudio();
+      src = ac.createBufferSource(); src.buffer = soundtrackBuffer(ac, ep); src.connect(ac.destination);
+    } catch { src = null; }
+    g.prime();
+    let stopped = false, raf = 0;
+    const stop = () => {
+      if (stopped) return; stopped = true;
+      cancelAnimationFrame(raf);
+      try { src?.stop(); } catch {}
+      try { ac?.close(); } catch {}
+      stopRef.current = null;
+      g.draw(0);
+      setPhase(videoRef.current ? 'done' : 'idle');
+    };
+    stopRef.current = stop;
+    setPhase('preview');
+    const start = performance.now() + 60;
+    try { src?.start(ac.currentTime + 0.06); } catch {}
+    const tick = () => {
+      if (stopped) return;
+      const t = (performance.now() - start) / 1000;
+      if (t >= TOTAL) { stop(); return; }
+      g.draw(Math.max(0, t));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+  };
+
+  const make = async () => {
+    const g = gameRef.current;
+    if (!ep || !g || busy) return;
+    setErr('');
+    if (!canRecord()) { setErr("This browser can't record video. Use Safari on iPhone (iOS 14.3 or newer) or Chrome."); return; }
+    stopRef.current?.();
+    const ac = prepareAudio(); // inside the tap so iPhone records the sound
+    const key = vidKey;
+    setPhase('recording'); setProgress(0); setVideo(null);
+    try {
+      g.prime();
+      const blob = await recordCanvas(canvasRef.current, (_, t) => g.draw(t), TOTAL, {
+        audioCtx: ac, audioBuffer: soundtrackBuffer(ac, ep), videoBitsPerSecond: 8_000_000, onProgress: setProgress,
+      });
+      if (!blob.size) throw new Error('The recording came out empty. Keep this screen open while it records, then try again.');
+      setVideo(blob); setPhase('done');
+      saveVideo(key, blob);
+    } catch (e) {
+      setErr(e.message || 'Recording failed. Try again.');
+      setPhase('idle');
+    } finally {
+      try { ac.close(); } catch {}
+      g.draw(0);
+    }
+  };
+
+  const markDone = () => {
+    const list = markPosted(ep.id, n);
+    setPosted(list);
+    const next = episodes.find(e => !list.some(p => p.id === e.id));
+    if (next) setSelId(next.id);
+  };
+  const undoPosted = () => setPosted(unmarkPosted(ep.id));
+
+  const doneCount = episodes ? episodes.filter(e => postedIds.has(e.id)).length : 0;
+
+  return (
+    <div className="min-h-screen bg-dark-950 bg-grid">
+      <nav className="sticky top-0 z-40 bg-dark-950/80 backdrop-blur-xl border-b border-white/10">
+        <div className="max-w-2xl mx-auto px-4 h-16 flex items-center gap-3">
+          <button onClick={() => navigate('/')} className="w-9 h-9 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center text-white/60" title="Back">
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div className="w-9 h-9 rounded-2xl bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center">
+            <Gamepad2 className="w-5 h-5 text-white" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="text-lg font-black text-white leading-tight">Chart Game</p>
+            <p className="text-[11px] text-white/40 leading-tight">UP or DOWN? Real charts, name hidden</p>
+          </div>
+        </div>
+      </nav>
+
+      <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
+        <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-orange-500/5 p-4 space-y-1.5">
+          <p className="text-sm font-bold text-white">A real chart plays with the name hidden. It freezes, viewers guess UP or DOWN in the comments, then the real result, the name and a lesson appear.</p>
+          <p className="text-xs text-white/50 leading-snug">Real prices from NSE, Nasdaq, NYSE, Binance and OANDA. Music is made in the app, so there are no copyright problems. Titles never give away the name. Answers are mixed, so viewers can't guess the pattern.</p>
+        </div>
+
+        {loadErr && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{loadErr}</p>}
+        {!episodes && !loadErr && <p className="text-sm text-white/50 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading the chart bank…</p>}
+
+        {ep && (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <p className="text-xs font-bold text-white/70 uppercase tracking-widest flex-1">{postedAs ? 'Already posted' : "Today's chart"}</p>
+              <span className="text-[11px] text-white/40">{doneCount}/{episodes.length} posted</span>
+            </div>
+            <div className="flex gap-3 items-start">
+              <canvas ref={canvasRef} width={LW} height={LH} className="w-40 sm:w-48 rounded-xl border border-white/10 bg-black flex-shrink-0" />
+              <div className="flex-1 min-w-0 space-y-2">
+                <div>
+                  <p className="text-base font-black text-white leading-tight">{MARKET_ICON[ep.market]} {ep.name}</p>
+                  <p className="text-[11px] text-white/45">{ep.ticker} · {ep.period}</p>
+                </div>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <AnswerChip up={ep.answer === 'UP'} />
+                  <span className="text-[11px] font-bold text-white/70">{ep.banner.move[2]}</span>
+                  <span className="text-[10px] text-white/35">(only you see this)</span>
+                </div>
+                <label className="flex items-center gap-2 text-[11px] text-white/50">
+                  Game #
+                  <input value={gameNo} onChange={e => setGameNo(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))} inputMode="numeric" disabled={busy}
+                    className="input-field text-base py-1 w-20 font-mono" />
+                </label>
+                <button onClick={preview} disabled={busy} className="btn-secondary w-full py-2 text-xs flex items-center justify-center gap-1.5">
+                  {phase === 'preview' ? <><Square className="w-3.5 h-3.5" /> Stop</> : <><Play className="w-3.5 h-3.5" /> Preview <Volume2 className="w-3.5 h-3.5 opacity-60" /></>}
+                </button>
+                <p className="text-[10px] text-white/30 leading-snug">{Math.round(TOTAL)} s, loops smoothly (replays count as views). Text stays clear of the Shorts buttons.</p>
+              </div>
+            </div>
+
+            <button onClick={make} disabled={busy} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
+              {busy ? <><Loader2 className="w-4 h-4 animate-spin" /> Recording… {Math.round(progress * 100)}%</> : <><Film className="w-4 h-4" /> {video ? 'Make the video again' : `Make Chart Game #${n}`}</>}
+            </button>
+            {busy && <p className="text-[11px] text-amber-300/80">Keep this screen open while it records (about {Math.round(TOTAL)} s). iPhone pauses it in the background.</p>}
+            {err && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{err}</p>}
+          </div>
+        )}
+
+        {ep && video && videoUrl && (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
+            <p className="text-xs font-bold text-white/70 uppercase tracking-widest">Your video</p>
+            <video src={videoUrl} controls playsInline loop className="w-48 mx-auto rounded-xl border border-white/10 bg-black" />
+          </div>
+        )}
+
+        {ep && video && an && <PostVideo blob={video} an={an} fileBase={`chart-game-${n}`} />}
+
+        {ep && video && (
+          postedAs ? (
+            <div className="rounded-2xl border border-green-500/20 bg-green-500/5 p-3 flex items-center gap-2">
+              <Check className="w-4 h-4 text-green-400" />
+              <p className="text-xs text-white/70 flex-1">Posted as Game #{postedAs.n}.</p>
+              <button onClick={undoPosted} className="text-[11px] text-white/40 underline flex items-center gap-1"><RotateCcw className="w-3 h-3" /> Not posted yet</button>
+            </div>
+          ) : (
+            <button onClick={markDone} className="w-full py-3 rounded-2xl border border-green-500/40 bg-green-500/15 text-sm font-bold text-green-200 flex items-center justify-center gap-2">
+              <Check className="w-4 h-4" /> I posted it. Next chart
+            </button>
+          )
+        )}
+
+        {episodes && (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2.5">
+            <p className="text-xs font-bold text-white/70 uppercase tracking-widest">The chart bank</p>
+            <p className="text-[11px] text-white/40 leading-snug">Post them in this order: the answers are mixed on purpose. Tap any chart to make it.</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              {episodes.map((e, i) => {
+                const p = posted.find(x => x.id === e.id);
+                return (
+                  <button key={e.id} onClick={() => !busy && setSelId(e.id)} disabled={busy}
+                    className={`text-left rounded-xl border px-3 py-2 flex items-center gap-2 ${e.id === selId ? 'border-amber-500/50 bg-amber-500/10' : 'border-white/10 bg-black/20'}`}>
+                    <span className="text-[11px] font-mono text-white/35 w-5">{i + 1}</span>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-xs font-bold text-white truncate">{MARKET_ICON[e.market]} {e.name}</span>
+                      <span className="block text-[10px] text-white/35 truncate">{e.period}</span>
+                    </span>
+                    {p ? <span className="text-[10px] font-bold text-green-300 flex items-center gap-0.5"><Check className="w-3 h-3" />#{p.n}</span> : <AnswerChip up={e.answer === 'UP'} />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <p className="text-[10px] text-white/30 leading-snug">Every video says it shows real past prices for education only, and the description adds "Educational only. Not investment advice."</p>
+      </div>
+    </div>
+  );
+}

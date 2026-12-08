@@ -5,7 +5,7 @@ import { Copy, Check, Upload, ChevronDown, ChevronUp } from 'lucide-react';
 // between them needs a copy → paste. Covers kits, lyrics, results, settings
 // and keys (the user's own, copied only to their own clipboard). Pictures
 // and finished videos are not included.
-const KEYS = /^(reel_|mkt_|ai_|yt_|ig_|voice_|videoai_|pexels_key|pixabay_key|fal_api_key|replicate_key|backend_url|elevenlabs_|did_api_key|hf_token|freesound_api_key|jamendo_client_id)/;
+const KEYS = /^(reel_|mkt_|cg_|ai_|yt_|ig_|voice_|videoai_|pexels_key|pixabay_key|fal_api_key|replicate_key|backend_url|elevenlabs_|did_api_key|hf_token|freesound_api_key|jamendo_client_id)/;
 
 function snapshot() {
   const out = {};
