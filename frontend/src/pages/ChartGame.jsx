@@ -11,6 +11,12 @@ import { saveVideo, loadVideo } from '../services/videoStore.js';
 import { PostVideo } from '../components/PostVideo.jsx';
 
 const MARKET_ICON = { India: '🇮🇳', US: '🇺🇸', Crypto: '🪙', Forex: '💱', Gold: '✨', Oil: '🛢️', Japan: '🇯🇵' };
+const TABS = [
+  { id: 'famous', label: '⭐ Famous charts', sub: 'Real stories, name hidden' },
+  { id: 'blind', label: '🙈 No-clue charts', sub: '15-min to 4-hour, no name, no dates' },
+];
+const TAB_KEY = 'cg_tab';
+const savedTab = () => { try { return localStorage.getItem(TAB_KEY) === 'blind' ? 'blind' : 'famous'; } catch { return 'famous'; } };
 
 function AnswerChip({ up }) {
   return (
@@ -26,6 +32,7 @@ export default function ChartGame() {
   const [loadErr, setLoadErr] = useState('');
   const [posted, setPosted] = useState(getPosted);
   const [selId, setSelId] = useState(null);
+  const [tab, setTab] = useState(savedTab);
   const [gameNo, setGameNo] = useState('');
   const [phase, setPhase] = useState('idle'); // idle | preview | recording | done
   const [progress, setProgress] = useState(0);
@@ -46,10 +53,19 @@ export default function ChartGame() {
   }, []);
 
   const postedIds = useMemo(() => new Set(posted.map(p => p.id)), [posted]);
-  useEffect(() => { // start on the next chart that isn't posted yet
-    if (!episodes || selId) return;
-    setSelId((episodes.find(e => !postedIds.has(e.id)) || episodes[0]).id);
-  }, [episodes, selId, postedIds]);
+  // the two kinds of chart are two lists; the game numbers run on across both
+  const list = useMemo(() => (episodes ? episodes.filter(e => !!e.blind === (tab === 'blind')) : null), [episodes, tab]);
+  useEffect(() => { // start on the next chart of this list that isn't posted yet
+    if (!list?.length || (selId && list.some(e => e.id === selId))) return;
+    setSelId((list.find(e => !postedIds.has(e.id)) || list[0]).id);
+  }, [list, selId, postedIds]);
+  const pickTab = id => {
+    if (id === tab) return;
+    const l = (episodes || []).filter(e => !!e.blind === (id === 'blind'));
+    const next = l.find(e => !postedIds.has(e.id)) || l[0];
+    setTab(id); if (next) setSelId(next.id);
+    try { localStorage.setItem(TAB_KEY, id); } catch {}
+  };
 
   const ep = episodes?.find(e => e.id === selId) || null;
   const postedAs = posted.find(p => p.id === selId);
@@ -140,14 +156,18 @@ export default function ChartGame() {
   };
 
   const markDone = () => {
-    const list = markPosted(ep.id, n);
-    setPosted(list);
-    const next = episodes.find(e => !list.some(p => p.id === e.id));
+    const now = markPosted(ep.id, n);
+    setPosted(now);
+    const next = (episodes || []).filter(e => !!e.blind === !!ep.blind).find(e => !now.some(p => p.id === e.id));
     if (next) setSelId(next.id);
   };
   const undoPosted = () => setPosted(unmarkPosted(ep.id));
 
-  const doneCount = episodes ? episodes.filter(e => postedIds.has(e.id)).length : 0;
+  const countOf = id => {
+    const l = (episodes || []).filter(e => !!e.blind === (id === 'blind'));
+    return [l.filter(e => postedIds.has(e.id)).length, l.length];
+  };
+  const [doneCount, total] = countOf(tab);
 
   return (
     <div className="min-h-screen bg-dark-950 bg-grid">
@@ -169,8 +189,24 @@ export default function ChartGame() {
       <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
         <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-orange-500/5 p-4 space-y-1.5">
           <p className="text-sm font-bold text-white">A real chart plays with the name hidden. It freezes, viewers guess UP or DOWN in the comments, then the real result, the name and a lesson appear.</p>
+          <p className="text-xs text-white/60 leading-snug"><b className="text-white/80">⭐ Famous charts</b> are real market stories. <b className="text-white/80">🙈 No-clue charts</b> are real 15-min to 4-hour candles with no name and no dates, so viewers can only read the price.</p>
           <p className="text-xs text-white/50 leading-snug">Real prices from NSE, Nasdaq, NYSE, Binance, Coinbase and OANDA, plus index and oil prices via TradingView. Music is made in the app, so there are no copyright problems. Titles never give away the name. Answers are mixed, so viewers can't guess the pattern.</p>
         </div>
+
+        {episodes && (
+          <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-white/5 p-1.5" role="tablist">
+            {TABS.map(x => {
+              const [d, all] = countOf(x.id);
+              return (
+                <button key={x.id} role="tab" aria-selected={tab === x.id} onClick={() => !busy && pickTab(x.id)} disabled={busy}
+                  className={`rounded-xl border px-3 py-2 text-left ${tab === x.id ? 'border-amber-500/50 bg-amber-500/15' : 'border-transparent'}`}>
+                  <span className="block text-xs font-black text-white">{x.label}</span>
+                  <span className="block text-[10px] text-white/45 leading-tight">{x.sub} · {d}/{all} posted</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {loadErr && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{loadErr}</p>}
         {!episodes && !loadErr && <p className="text-sm text-white/50 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" /> Loading the chart bank…</p>}
@@ -179,7 +215,7 @@ export default function ChartGame() {
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-3">
             <div className="flex items-center gap-2">
               <p className="text-xs font-bold text-white/70 uppercase tracking-widest flex-1">{postedAs ? 'Already posted' : "Today's chart"}</p>
-              <span className="text-[11px] text-white/40">{doneCount}/{episodes.length} posted</span>
+              <span className="text-[11px] text-white/40">{doneCount}/{total} posted</span>
             </div>
             <div className="flex gap-3 items-start">
               <canvas ref={canvasRef} width={LW} height={LH} className="w-40 sm:w-48 rounded-xl border border-white/10 bg-black flex-shrink-0" />
@@ -236,12 +272,12 @@ export default function ChartGame() {
           )
         )}
 
-        {episodes && (
+        {list && (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 space-y-2.5">
-            <p className="text-xs font-bold text-white/70 uppercase tracking-widest">The chart bank</p>
-            <p className="text-[11px] text-white/40 leading-snug">Post them in this order: the answers are mixed on purpose. Tap any chart to make it.</p>
+            <p className="text-xs font-bold text-white/70 uppercase tracking-widest">{tab === 'blind' ? 'No-clue charts' : 'Famous charts'}</p>
+            <p className="text-[11px] text-white/40 leading-snug">Post them in this order: the answers are mixed on purpose. Tap any chart to make it. Game numbers carry on across both lists.</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-              {episodes.map((e, i) => {
+              {list.map((e, i) => {
                 const p = posted.find(x => x.id === e.id);
                 return (
                   <button key={e.id} onClick={() => !busy && setSelId(e.id)} disabled={busy}

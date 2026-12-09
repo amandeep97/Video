@@ -32,12 +32,19 @@ const outCubic = u => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
 const outBack = u => { u = clamp(u, 0, 1); const c1 = 1.9, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); };
 const win = (t, a, b, fade = 0.25) => sm((t - a) / fade) * (1 - sm((t - b + fade) / fade));
 
-export function fmtPct(x, setup = false) {
+// fine: short-timeframe charts move less, so small moves keep 2 decimals (+0.86%)
+export function fmtPct(x, setup = false, fine = false) {
   const a = Math.abs(x) * 100;
-  const s = a >= 100 || (setup && a >= 10) ? Math.round(a).toLocaleString('en-US') : a.toFixed(1);
+  const s = a >= 100 || (setup && !fine && a >= 10) ? Math.round(a).toLocaleString('en-US') : fine && a < 10 ? a.toFixed(2) : a.toFixed(1);
   return (x >= 0 ? '+' : '−') + s + '%';
 }
 const fmtMoney = (v, ccy) => ccy + Math.round(v).toLocaleString(ccy === '₹' ? 'en-IN' : 'en-US');
+// a price move in the market's own units: −$142 (gold) or −1,245 points (an index)
+export function fmtUnits(d, unit) {
+  const sign = d < 0 ? '−' : '+', a = Math.abs(d);
+  if (unit === 'usd') return `${sign}$${a >= 10 ? Math.round(a).toLocaleString('en-US') : a.toFixed(2)}`;
+  return `${sign}${Math.round(a).toLocaleString('en-US')} points`;
+}
 
 // ── fonts ────────────────────────────────────────────────────────────────────
 export async function loadGameFonts() {
@@ -332,10 +339,10 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   // % tag: setup change at the tip, then the reveal's extreme (marked with a ring)
   let tag, tagCol, ax, ay;
   if (xi !== null) {
-    tag = fmtPct(move); tagCol = ansCol; ax = xc(xi); ay = yOf(m.extVal(xi));
+    tag = fmtPct(move, false, ep.blind); tagCol = ansCol; ax = xc(xi); ay = yOf(m.extVal(xi));
     ctx.save(); ctx.strokeStyle = ansCol; ctx.lineWidth = 3; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(ax, ay, 11, 0, 7); ctx.stroke(); ctx.restore();
   } else {
-    const v = m.setupTag(Math.min(k, Fz)); tag = fmtPct(v, true); tagCol = v >= 0 ? COL.green : COL.red; ax = tipX; ay = tipY;
+    const v = m.setupTag(Math.min(k, Fz)); tag = fmtPct(v, true, ep.blind); tagCol = v >= 0 ? COL.green : COL.red; ax = tipX; ay = tipY;
   }
   ctx.save(); ctx.font = F(900, 40); const tw = ctx.measureText(tag).width; ctx.restore();
   const pw = tw + 36, ph = 60;
@@ -377,7 +384,13 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     }
   }
   ctx.restore();
-  if (futA > 0 && futW > 90) text(ctx, ep.future, (futX0 + futX1) / 2, PANEL.y + PANEL.h - 20, F(800, 26), COL.amber, 'center', futA * (futW < 200 ? 1 - nowA : 1));
+  if (futA > 0 && futW > 90) {
+    // a long label ("NEXT 13 HOURS?") moves right of the NOW pill instead of running into it
+    ctx.save(); ctx.font = F(800, 26); const fw = ctx.measureText(ep.future).width; ctx.restore();
+    const clear = (futW - fw) / 2 >= 64;
+    text(ctx, ep.future, clear ? (futX0 + futX1) / 2 : (futX0 + 64 + futX1) / 2, PANEL.y + PANEL.h - 20, F(800, 26), COL.amber, 'center',
+      futA * (futW < 200 ? 1 - nowA : 1), '0px', clear ? 0 : futW - 72);
+  }
   ctx.restore(); // chart clip
 
   // CTA over the chart at the end
@@ -428,6 +441,10 @@ function drawFrame(ctx, t, m, gameNo, glow) {
       const pips = xi !== null ? (m.extVal(xi) - ref) / (c.pip || 1e-4) : 0;
       rich(ctx, [{ text: `${pips < 0 ? '−' : '+'}${Math.round(Math.abs(pips)).toLocaleString('en-US')} pips`, font: F(900, 84), color: ansCol, glow: `rgba(${ansRGB},0.6)`, blur: 20 },
         { text: t >= T.name ? ' 😱' : '', font: F(900, 70), color: COL.white }], MID, CAP.y + 196, 860);
+    } else if (c.kind === 'move') {
+      const d = xi !== null ? m.extVal(xi) - ref : 0;
+      rich(ctx, [{ text: fmtUnits(d, c.unit), font: F(900, 84), color: ansCol, glow: `rgba(${ansRGB},0.6)`, blur: 20 },
+        { text: t >= T.name ? (up ? ' 🚀' : ' 😱') : '', font: F(900, 70), color: COL.white }], MID, CAP.y + 196, 860);
     } else {
       const val = c.base * (xi !== null ? m.extVal(xi) / ref : 1);
       rich(ctx, [
