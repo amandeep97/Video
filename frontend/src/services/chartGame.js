@@ -47,35 +47,43 @@ export function fmtUnits(d, unit) {
 }
 
 // ── fonts ────────────────────────────────────────────────────────────────────
-// ── texts on screen: each one can be switched off in the app ────────────────
+// ── texts on screen: each one can be switched off, most can be rewritten ────
 // "on" is the recommended look; "onBlind" overrides it for no-clue charts.
-// sample(ep, gameNo) shows the exact words for that chart; at is a moment it's on screen.
+// def(ep, gameNo) is the text as it comes; edit says whether a rewrite is kept for
+// the whole list ('list') or just this chart ('chart'); lines > 1 = one line per row.
+// sample(ep) describes a switch with no words to edit. at = a moment it's on screen.
+const UPDN = ep => (ep.answer === 'UP' ? 'Answer: UP 📈' : 'Answer: DOWN 📉');
 export const TEXTS = [
-  { id: 'badge', at: 1.5, group: 'Top', sample: (ep, n) => `📊 CHART GAME #${n || 1}`, on: true },
+  { id: 'badge', at: 1.5, group: 'Top', def: (ep, n) => `📊 CHART GAME #${n || 1}`, edit: 'list', on: true },
   { id: 'title', at: 1.5, group: 'Top', sample: () => 'UP or DOWN?', on: true },
-  { id: 'guess', at: 1.5, group: 'Top', sample: () => 'Guess before the reveal 👇', on: false },
-  { id: 'answer', at: 10.4, group: 'Top', sample: ep => `Answer: ${ep.answer} ${ep.answer === 'UP' ? '📈' : '📉'}`, on: true },
+  { id: 'guess', at: 1.5, group: 'Top', def: () => 'Guess before the reveal 👇', edit: 'list', on: false },
+  { id: 'answer', at: 10.4, group: 'Top', def: UPDN, edit: 'chart', on: true },
+  { id: 'name', at: 13.6, group: 'Top', def: ep => ep.name, edit: 'chart', on: true },
   { id: 'move', at: 13.6, group: 'Top', sample: ep => `${ep.banner.move[0]} → ${ep.banner.move[1]}  ${ep.banner.move[2]}`, on: true },
-  { id: 'dates', at: 13.6, group: 'Top', sample: ep => ep.banner.dates, on: true },
-  { id: 'src', at: 1.5, group: 'Chart', sample: ep => ep.src, on: true },
-  { id: 'hidden', at: 1.5, group: 'Chart', sample: () => 'NAME HIDDEN 🙈', on: true },
+  { id: 'dates', at: 13.6, group: 'Top', def: ep => ep.banner.dates, edit: 'chart', on: true },
+  { id: 'src', at: 1.5, group: 'Chart', def: ep => ep.src, edit: 'chart', on: true },
+  { id: 'hidden', at: 1.5, group: 'Chart', def: () => 'NAME HIDDEN 🙈', edit: 'list', on: true },
+  { id: 'ticker', at: 13.6, group: 'Chart', def: ep => ep.ticker, edit: 'chart', on: true },
+  { id: 'qmark', at: 4.5, group: 'Chart', sample: () => '? (big question mark over the hidden part)', on: true },
+  { id: 'now', at: 7.2, group: 'Chart', sample: () => 'NOW (tag under the chart)', on: true },
+  { id: 'countdown', at: 7.2, group: 'Chart', sample: () => '3 · 2 · 1 countdown', on: true },
   { id: 'pct', at: 4.5, group: 'Chart', sample: ep => `${setupPct(ep)} (% label before the answer)`, on: true, onBlind: false },
   { id: 'pctAfter', at: 11.6, group: 'Chart', sample: ep => `${ep.banner.move[2]} (% label after the answer)`, on: true },
   { id: 'ticks', at: 7.2, group: 'Chart', sample: ep => ep.ticks.slice(0, 3).map(x => x[1]).join(', ') + ' (time labels)', on: true },
-  { id: 'future', at: 7.2, group: 'Chart', sample: ep => ep.future, on: true },
-  { id: 'hint', at: 1.5, group: 'Bottom box, before the answer', sample: ep => ep.hint, on: true },
-  { id: 'setup', at: 4.5, group: 'Bottom box, before the answer', sample: ep => ep.setup.join(' '), on: true },
-  { id: 'question', at: 7.2, group: 'Bottom box, before the answer', sample: () => 'What happened next? 🤔', on: false },
-  { id: 'comment', at: 7.2, group: 'Bottom box, before the answer', sample: () => 'Comment before the reveal 👇', on: true },
-  { id: 'counterLabel', at: 11.6, group: 'Bottom box, after the answer', sample: ep => ep.counter.label, on: true },
+  { id: 'future', at: 7.2, group: 'Chart', def: ep => ep.future, edit: 'chart', on: true },
+  { id: 'hint', at: 1.5, group: 'Bottom box, before the answer', def: ep => ep.hint, edit: 'chart', on: true },
+  { id: 'setup', at: 4.5, group: 'Bottom box, before the answer', def: ep => ep.setup.join('\n'), lines: 2, edit: 'chart', on: true },
+  { id: 'question', at: 7.2, group: 'Bottom box, before the answer', def: () => 'What happened next? 🤔', edit: 'list', on: false },
+  { id: 'comment', at: 7.2, group: 'Bottom box, before the answer', def: () => 'Comment before the reveal 👇', edit: 'list', on: true },
+  { id: 'counterLabel', at: 11.6, group: 'Bottom box, after the answer', def: ep => ep.counter.label, edit: 'chart', on: true },
   { id: 'counterValue', at: 11.6, group: 'Bottom box, after the answer', sample: ep => counterText(ep), on: true },
-  { id: 'counterNote', at: 11.6, group: 'Bottom box, after the answer', sample: ep => ep.counter.note, on: true },
-  { id: 'lesson', at: 16.6, group: 'Bottom box, after the answer', sample: ep => `💡 LESSON: ${ep.lesson.join(' ')}`, on: true },
-  { id: 'endAsk', at: 18.0, group: 'End screen', sample: () => 'Did you guess right?', on: true },
-  { id: 'endComment', at: 18.0, group: 'End screen', sample: () => 'Comment ✅ or ❌', on: true },
-  { id: 'share', at: 18.0, group: 'End screen', sample: () => '📤 Send this to a friend who trades', on: true },
-  { id: 'daily', at: 18.0, group: 'End screen', sample: () => 'New chart every day 🔔', on: true },
-  { id: 'disclaimer', at: 1.5, group: 'Always', sample: () => DISCLAIMER, on: true, keep: true },
+  { id: 'counterNote', at: 11.6, group: 'Bottom box, after the answer', def: ep => ep.counter.note, edit: 'chart', on: true },
+  { id: 'lesson', at: 16.6, group: 'Bottom box, after the answer', def: ep => ep.lesson.join('\n'), lines: 3, edit: 'chart', on: true },
+  { id: 'endAsk', at: 18.0, group: 'End screen', def: () => 'Did you guess right?', edit: 'list', on: true },
+  { id: 'endComment', at: 18.0, group: 'End screen', def: () => 'Comment ✅ or ❌', edit: 'list', on: true },
+  { id: 'share', at: 18.0, group: 'End screen', def: () => '📤 Send this to a friend who trades', edit: 'list', on: true },
+  { id: 'daily', at: 18.0, group: 'End screen', def: () => 'New chart every day 🔔', edit: 'list', on: true },
+  { id: 'disclaimer', at: 1.5, group: 'Always', def: () => DISCLAIMER, edit: 'list', on: true, keep: true },
 ];
 const DISCLAIMER = 'Real past prices · for education only · not financial advice';
 export const textDefault = (x, blind) => (blind && 'onBlind' in x ? x.onBlind : x.on);
@@ -224,7 +232,10 @@ const pill = (ctx, x, y, w, h, fill, stroke) => {
 };
 
 // ── one frame ────────────────────────────────────────────────────────────────
-function drawFrame(ctx, t, m, gameNo, glow, S) {
+function drawFrame(ctx, t, m, gameNo, glow, S, Wd = {}) {
+  // the user's own words where they rewrote a text, else the chart's
+  const say = (id, def) => (typeof Wd[id] === 'string' ? Wd[id] : def);
+  const sayLines = (id, def) => (typeof Wd[id] === 'string' ? Wd[id].split('\n') : def);
   const { ep, B, N, Fz, up, cam, ext, ref } = m;
   const f = clamp(Math.round(t * FPS), 0, NF);
   const n = m.vis[f];
@@ -264,11 +275,25 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
 
   // ── top: badge + hook → answer → name ──
   if (S.badge) {
-    pill(ctx, MID - 210, 112, 420, 64, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.55)');
-    text(ctx, `📊 CHART GAME #${gameNo}`, MID, 157, F(800, 32), COL.amber, 'center', 1, '3px', 380);
+    const badge = typeof Wd.badge === 'string' ? Wd.badge.replace(/#\d+/, `#${gameNo}`) : `📊 CHART GAME #${gameNo}`;
+    ctx.save(); ctx.font = F(800, 32); setLS(ctx, '3px'); const bw = ctx.measureText(badge).width; ctx.restore();
+    const pw = clamp(bw + 60, 420, 980);
+    pill(ctx, MID - pw / 2, 112, pw, 64, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.55)');
+    text(ctx, badge, MID, 157, F(800, 32), COL.amber, 'center', 1, '3px', pw - 40);
   }
 
-  const nameIn = sm((t - T.name) / 0.35);
+  const nameIn = S.name ? sm((t - T.name) / 0.35) : 0;
+  const late = S.name ? 0 : sm((t - T.name) / 0.35); // name switched off: the title stays, the move line replaces the answer line
+  const moveDates = () => {
+    const [a, b, p] = ep.banner.move;
+    if (S.move) rich(ctx, [
+      { text: a, font: F(800, 54), color: COL.white },
+      { text: '  →  ', font: F(700, 54), color: COL.muted },
+      { text: b, font: F(900, 54), color: ansCol },
+      { text: `   ${p}`, font: F(900, 54), color: ansCol },
+    ], MID, 420, 880);
+    if (S.dates) text(ctx, say('dates', ep.banner.dates), MID, 482, F(600, 36), COL.muted, 'center', 1, '0px', 880);
+  };
   if (nameIn < 1) {
     ctx.save(); ctx.globalAlpha = 1 - nameIn; ctx.translate(0, -24 * nameIn);
     const beat = t >= T.rallyEnd && t < T.reveal ? 1 + 0.03 * Math.sin(2 * Math.PI * 1.6 * (t - T.rallyEnd)) : 1;
@@ -283,33 +308,30 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
         alpha: revealed && up ? 1 - 0.65 * strike : 1, strike: up ? strike : 0, glow: revealed && !up ? 'rgba(239,68,68,0.85)' : null, blur: 36 },
     ], MID, 330, 900);
     ctx.restore();
-    if (!revealed) { if (S.guess) text(ctx, 'Guess before the reveal 👇', MID, 425, F(600, 46), COL.white, 'center', 0.88); }
-    else if (S.answer) text(ctx, up ? 'Answer: UP 📈' : 'Answer: DOWN 📉', MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2));
+    if (!revealed) { if (S.guess) text(ctx, say('guess', 'Guess before the reveal 👇'), MID, 425, F(600, 46), COL.white, 'center', 0.88, '0px', 900); }
+    else {
+      if (S.answer && late < 1) text(ctx, say('answer', up ? 'Answer: UP 📈' : 'Answer: DOWN 📉'), MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2) * (1 - late), '0px', 900);
+      if (late > 0) { ctx.save(); ctx.globalAlpha *= late; moveDates(); ctx.restore(); }
+    }
     ctx.restore();
   }
   if (nameIn > 0) {
     ctx.save(); ctx.globalAlpha = nameIn; ctx.translate(0, 24 * (1 - nameIn));
     const s = 1.15 - 0.15 * outBack((t - T.name) / 0.45);
     ctx.save(); ctx.translate(MID, 330); ctx.scale(s, s); ctx.translate(-MID, -330);
-    rich(ctx, [{ text: ep.name, font: F(900, 150), color: COL.white, glow: `rgba(${ansRGB},0.75)`, blur: 34 }], MID, 330, 900);
+    rich(ctx, [{ text: say('name', ep.name), font: F(900, 150), color: COL.white, glow: `rgba(${ansRGB},0.75)`, blur: 34 }], MID, 330, 900);
     ctx.restore();
-    const [a, b, p] = ep.banner.move;
-    if (S.move) rich(ctx, [
-      { text: a, font: F(800, 54), color: COL.white },
-      { text: '  →  ', font: F(700, 54), color: COL.muted },
-      { text: b, font: F(900, 54), color: ansCol },
-      { text: `   ${p}`, font: F(900, 54), color: ansCol },
-    ], MID, 420, 880);
-    if (S.dates) text(ctx, ep.banner.dates, MID, 482, F(600, 36), COL.muted, 'center', 1, '0px', 880);
+    moveDates();
     ctx.restore();
   }
 
   // ── chart panel ──
   rr(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 30);
   ctx.fillStyle = 'rgba(255,255,255,0.035)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 2; ctx.stroke();
-  if (S.src) text(ctx, ep.src, PANEL.x + 26, PANEL.y + 48, F(700, 26), COL.muted, 'left', 1, '2px', 560);
-  if (t < T.name) { if (S.hidden) text(ctx, 'NAME HIDDEN 🙈', PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px'); }
-  else text(ctx, ep.ticker, PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.white, 'right', nameIn, '2px', 320);
+  if (S.src) text(ctx, say('src', ep.src), PANEL.x + 26, PANEL.y + 48, F(700, 26), COL.muted, 'left', 1, '2px', 560);
+  // the right corner: NAME HIDDEN, then the ticker (or NAME HIDDEN for good if both the name and the ticker are off)
+  if (t < T.name || (!S.name && !S.ticker)) { if (S.hidden) text(ctx, say('hidden', 'NAME HIDDEN 🙈'), PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px', 320); }
+  else if (S.ticker) text(ctx, say('ticker', ep.ticker), PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.white, 'right', S.name ? nameIn : late, '2px', 320);
 
   ctx.save();
   rr(ctx, CLIP.x, CLIP.y, CLIP.w, CLIP.h, 26); ctx.clip();
@@ -322,9 +344,9 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
   const futA = 1 - sm((t - T.reveal) / 0.4);
   if (futA > 0) {
     ctx.fillStyle = `rgba(255,255,255,${0.03 * futA})`; ctx.fillRect(futX0, CLIP.y, X1 + 16 - futX0, CLIP.h);
-    if (futW > 110) {
+    if (futW > 110 && S.qmark) {
       const pulse = t >= T.rallyEnd ? 0.10 + 0.08 * (0.5 + 0.5 * Math.sin(2 * Math.PI * 1.6 * (t - T.rallyEnd))) : 0.08;
-      const qA = futA * (t >= T.count ? 1 - sm((t - T.count) / 0.25) : 1);
+      const qA = futA * (S.countdown && t >= T.count ? 1 - sm((t - T.count) / 0.25) : 1);
       const qs = Math.min(280, futW * 1.05);
       text(ctx, '?', (futX0 + futX1) / 2, FUT_CY + qs * 0.34, F(900, Math.round(qs)), COL.white, 'center', pulse * qA);
     }
@@ -370,8 +392,10 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
     ctx.save(); ctx.globalAlpha = nowA; ctx.setLineDash([10, 10]); ctx.strokeStyle = COL.amber; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(nx, PLOT.top - 6); ctx.lineTo(nx, PLOT.bottom + 10); ctx.stroke(); ctx.setLineDash([]);
     const px = clamp(nx - 58, PANEL.x + 12, PANEL.x + PANEL.w - 128);
-    pill(ctx, px, PLOT.bottom + 10, 116, 46, COL.amber);
-    text(ctx, 'NOW', px + 58, PLOT.bottom + 44, F(900, 28), '#111827', 'center', 1, '2px');
+    if (S.now) {
+      pill(ctx, px, PLOT.bottom + 10, 116, 46, COL.amber);
+      text(ctx, 'NOW', px + 58, PLOT.bottom + 44, F(900, 28), '#111827', 'center', 1, '2px');
+    }
     ctx.restore();
   }
 
@@ -409,7 +433,7 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
   }
 
   // 3-2-1 over the hidden future (or the middle of the chart if that's too narrow)
-  if (t >= T.count && t < T.reveal) {
+  if (S.countdown && t >= T.count && t < T.reveal) {
     const i = Math.floor(t - T.count), u = (t - T.count) - i, num = 3 - i;
     const s = 0.6 + 0.4 * outBack(u / 0.3);
     const cx = futW >= 240 ? (futX0 + futX1) / 2 : MID;
@@ -423,13 +447,13 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
 
   // time labels (only under bars that are showing; they step aside for the NOW pill)
   // a label that has to sit left of its line at the right edge is skipped if it would hit the one before
-  const nowX = futX0;
+  const nowX = futX0, nowTag = S.now ? nowA : 0;
   ctx.save(); ctx.font = F(700, 26);
   let lastR = -Infinity;
   if (S.ticks) for (const [i, label] of ep.ticks) if (i < n) {
     const x = xOf(i), w = ctx.measureText(label).width, right = x + 76 > PANEL.x + PANEL.w - 14;
     const x0 = right ? x - 6 - w : x + 6;
-    const near = x > nowX - 134 && x < nowX + 58 ? 1 - nowA : 1;
+    const near = x > nowX - 134 && x < nowX + 58 ? 1 - nowTag : 1;
     if (near > 0.01 && x0 > lastR + 12) {
       text(ctx, label, right ? x - 6 : x + 6, PANEL.y + PANEL.h - 20, F(700, 26), COL.muted, right ? 'right' : 'left', near);
       lastR = x0 + w;
@@ -438,10 +462,11 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
   ctx.restore();
   if (S.future && futA > 0 && futW > 90) {
     // a long label ("NEXT 13 HOURS?") moves right of the NOW pill instead of running into it
-    ctx.save(); ctx.font = F(800, 26); const fw = ctx.measureText(ep.future).width; ctx.restore();
-    const clear = (futW - fw) / 2 >= 64;
-    text(ctx, ep.future, clear ? (futX0 + futX1) / 2 : (futX0 + 64 + futX1) / 2, PANEL.y + PANEL.h - 20, F(800, 26), COL.amber, 'center',
-      futA * (futW < 200 ? 1 - nowA : 1), '0px', clear ? 0 : futW - 72);
+    const fut = say('future', ep.future);
+    ctx.save(); ctx.font = F(800, 26); const fw = ctx.measureText(fut).width; ctx.restore();
+    const clear = !S.now || (futW - fw) / 2 >= 64;
+    text(ctx, fut, clear ? (futX0 + futX1) / 2 : (futX0 + 64 + futX1) / 2, PANEL.y + PANEL.h - 20, F(800, 26), COL.amber, 'center',
+      futA * (futW < 200 ? 1 - nowTag : 1), '0px', clear ? futW - 16 : futW - 72);
   }
   ctx.restore(); // chart clip
 
@@ -449,10 +474,10 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
   const ctaA = sm((t - T.cta) / 0.25);
   // the lines that are switched on, kept centred on the chart
   const endLines = [
-    S.endAsk && ['Did you guess right?', F(900, 66), COL.white, 110],
-    S.endComment && ['Comment ✅ or ❌', F(900, 76), COL.white, 108],
-    S.share && ['📤 Send this to a friend who trades', F(800, 46), COL.blue, 82],
-    S.daily && ['New chart every day 🔔', F(700, 42), COL.amber, 0],
+    S.endAsk && [say('endAsk', 'Did you guess right?'), F(900, 66), COL.white, 110],
+    S.endComment && [say('endComment', 'Comment ✅ or ❌'), F(900, 76), COL.white, 108],
+    S.share && [say('share', '📤 Send this to a friend who trades'), F(800, 46), COL.blue, 82],
+    S.daily && [say('daily', 'New chart every day 🔔'), F(700, 42), COL.amber, 0],
   ].filter(Boolean);
   if (ctaA > 0 && endLines.length) {
     ctx.save(); ctx.globalAlpha = ctaA;
@@ -487,18 +512,19 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
   }
   const cy = CAP.y + CAP.h / 2;
   const a0 = win(t, -1, 3.1);
-  if (a0 > 0 && S.hint) text(ctx, ep.hint, MID, cy + 18, F(800, 54), COL.white, 'center', a0, '0px', 860);
+  if (a0 > 0 && S.hint) text(ctx, say('hint', ep.hint), MID, cy + 18, F(800, 54), COL.white, 'center', a0, '0px', 860);
   const a1 = win(t, 3.0, T.rallyEnd);
   if (a1 > 0 && S.setup) {
-    text(ctx, ep.setup[0], MID, cy - 14, F(900, 66), setCol, 'center', a1, '0px', 860);
-    text(ctx, ep.setup[1], MID, cy + 64, F(700, 50), COL.white, 'center', a1, '0px', 860);
+    const [s0 = '', s1 = ''] = sayLines('setup', ep.setup);
+    text(ctx, s0, MID, cy - 14, F(900, 66), setCol, 'center', a1, '0px', 860);
+    text(ctx, s1, MID, cy + 64, F(700, 50), COL.white, 'center', a1, '0px', 860);
   }
   const a2 = win(t, T.rallyEnd, T.reveal, 0.2);
   if (a2 > 0) {
     // the UP / DOWN buttons, with the question above and the comment line below if they're on
     const q = S.question, cm = S.comment;
     const btnY = q && cm ? 165 : q ? 205 : cm ? 122 : 165;
-    if (q) text(ctx, 'What happened next? 🤔', MID, CAP.y + (cm ? 82 : 100), F(800, 52), COL.white, 'center', a2);
+    if (q) text(ctx, say('question', 'What happened next? 🤔'), MID, CAP.y + (cm ? 82 : 100), F(800, 52), COL.white, 'center', a2, '0px', 860);
     const pb = (x, label, col, phase) => {
       const s = 1 + 0.045 * Math.max(0, Math.sin(2 * Math.PI * 1.6 * (t - T.rallyEnd) + phase));
       ctx.save(); ctx.globalAlpha = a2; ctx.translate(x, CAP.y + btnY); ctx.scale(s, s);
@@ -506,12 +532,12 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
       ctx.restore();
     };
     pb(MID - 200, '↑ UP', COL.green, 0); pb(MID + 200, '↓ DOWN', COL.red, Math.PI);
-    if (cm) text(ctx, 'Comment before the reveal 👇', MID, CAP.y + (q ? 290 : 258), F(700, q ? 40 : 42), COL.muted, 'center', a2);
+    if (cm) text(ctx, say('comment', 'Comment before the reveal 👇'), MID, CAP.y + (q ? 290 : 258), F(700, q ? 40 : 42), COL.muted, 'center', a2, '0px', 860);
   }
   const a3 = win(t, T.reveal, T.lesson, 0.2);
   if (a3 > 0) {
     const c = ep.counter;
-    if (S.counterLabel) text(ctx, c.label, MID, CAP.y + 92, F(700, 46), COL.white, 'center', a3 * 0.9, '0px', 860);
+    if (S.counterLabel) text(ctx, say('counterLabel', c.label), MID, CAP.y + 92, F(700, 46), COL.white, 'center', a3 * 0.9, '0px', 860);
     ctx.save(); ctx.globalAlpha = a3;
     if (!S.counterValue) { /* switched off */ } else if (c.kind === 'pips') {
       const pips = xi !== null ? (m.extVal(xi) - ref) / (c.pip || 1e-4) : 0;
@@ -531,17 +557,17 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
       ], MID, CAP.y + 192, 860);
     }
     ctx.restore();
-    if (S.counterNote) text(ctx, c.note, MID, CAP.y + 270, F(600, 34), COL.muted, 'center', a3, '0px', 860);
+    if (S.counterNote) text(ctx, say('counterNote', c.note), MID, CAP.y + 270, F(600, 34), COL.muted, 'center', a3, '0px', 860);
   }
   if (lessonA > 0) {
-    const [l1, l2, l3] = ep.lesson;
+    const [l1 = '', l2 = '', l3 = ''] = sayLines('lesson', ep.lesson);
     text(ctx, '💡 LESSON', MID, CAP.y + 70, F(900, 38), COL.amber, 'center', lessonA, '4px');
     text(ctx, l1, MID, CAP.y + 142, F(800, 52), COL.white, 'center', lessonA, '0px', 860);
     text(ctx, l2, MID, CAP.y + 212, F(800, 52), ansCol, 'center', sm((t - T.lesson - 0.5) / 0.3), '0px', 860);
     text(ctx, l3, MID, CAP.y + 284, F(700, 44, 'italic'), COL.amber, 'center', sm((t - T.lesson - 1.1) / 0.3), '0px', 860);
   }
 
-  if (S.disclaimer) text(ctx, DISCLAIMER, MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860);
+  if (S.disclaimer) text(ctx, say('disclaimer', DISCLAIMER), MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860);
 
   ctx.restore(); // shake
 
@@ -560,15 +586,15 @@ function drawFrame(ctx, t, m, gameNo, glow, S) {
 
 // A ready-to-use player for one episode on one canvas (any size, 9:16).
 // draw(t) paints the frame at t seconds, including the seamless loop back to frame 0.
-export function createGame(canvas, ep, { gameNo = 1, texts } = {}) {
+export function createGame(canvas, ep, { gameNo = 1, texts, words } = {}) {
   const m = getModel(ep);
-  const S = textsFor(ep, texts);
+  const S = textsFor(ep, texts), Wd = words || {};
   const ctx = canvas.getContext('2d');
   const scale = canvas.width / LW;
   const glow = document.createElement('canvas');
   glow.width = Math.max(2, Math.round(canvas.width / 6)); glow.height = Math.max(2, Math.round(canvas.height / 6));
   let first = null;
-  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); drawFrame(c, t, m, gameNo, glow, S); c.setTransform(1, 0, 0, 1, 0, 0); };
+  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); drawFrame(c, t, m, gameNo, glow, S, Wd); c.setTransform(1, 0, 0, 1, 0, 0); };
   // Frame 0, kept for the loop. Call prime() before playing so the loop point costs nothing.
   const prime = () => {
     if (!first) { first = document.createElement('canvas'); first.width = canvas.width; first.height = canvas.height; }
@@ -730,9 +756,13 @@ export function soundtrackBuffer(audioCtx, ep) {
 }
 
 // ── post text ────────────────────────────────────────────────────────────────
-export function postFor(ep, n) {
+export function postFor(ep, n, { nameHidden = false } = {}) {
   const titles = ep.post.titles.map(s => s.replace('{n}', n));
-  const description = ep.post.description;
+  let description = ep.post.description;
+  if (nameHidden) {
+    description = description.replace('The name is revealed at the end.', 'Can you guess the name too? Comment it below!')
+      .replace(/\s#[^\s#]+$/, ''); // the last hashtag is the name
+  }
   return { titles, description, pinned: ep.post.pinned, igCaption: `${titles[0]}\n\n${description}` };
 }
 

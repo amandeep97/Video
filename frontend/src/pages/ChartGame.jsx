@@ -22,6 +22,10 @@ const savedTab = () => { try { return localStorage.getItem(TAB_KEY) === 'blind' 
 const TEXT_KEY = kind => `cg_texts_${kind}`;
 const savedTexts = kind => { try { const o = JSON.parse(localStorage.getItem(TEXT_KEY(kind)) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
 const TEXT_GROUPS = [...new Set(TEXTS.map(x => x.group))];
+// the user's own words: for a whole list (cg_words_famous / cg_words_blind) or one chart (cg_words_chart)
+const WORD_KEY = k => `cg_words_${k}`;
+const savedWords = k => { try { const o = JSON.parse(localStorage.getItem(WORD_KEY(k)) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+const storeWords = (k, o) => { try { if (Object.keys(o).length) localStorage.setItem(WORD_KEY(k), JSON.stringify(o)); else localStorage.removeItem(WORD_KEY(k)); } catch {} };
 
 function AnswerChip({ up }) {
   return (
@@ -45,6 +49,8 @@ export default function ChartGame() {
   const [err, setErr] = useState('');
   const [texts, setTexts] = useState(() => ({ famous: savedTexts('famous'), blind: savedTexts('blind') }));
   const [showTexts, setShowTexts] = useState(false);
+  const [words, setWords] = useState(() => ({ famous: savedWords('famous'), blind: savedWords('blind'), chart: savedWords('chart') }));
+  const [editing, setEditing] = useState(null); // id of the text being rewritten
   const [peek, setPeek] = useState(null); // the moment the thumbnail shows after a text is switched
   const canvasRef = useRef(null);
   const gameRef = useRef(null);
@@ -81,14 +87,45 @@ export default function ChartGame() {
   const n = Math.max(1, Math.min(9999, parseInt(gameNo, 10) || 1));
   const busy = phase === 'recording';
   const vidKey = ep ? `cg:${ep.id}:${n}` : null;
-  const an = useMemo(() => (ep ? postFor(ep, n) : null), [ep, n]);
-
   const kind = ep?.blind ? 'blind' : 'famous';
   const myTexts = texts[kind];
   const textsKey = JSON.stringify(myTexts);
   const shown = useMemo(() => (ep ? textsFor(ep, myTexts) : {}), [ep, textsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const offCount = TEXTS.filter(x => shown[x.id] === false).length;
-  const changed = TEXTS.some(x => ep && shown[x.id] !== textDefault(x, !!ep.blind));
+  // this chart's words: list-wide rewrites, then this chart's own
+  const myWords = useMemo(() => {
+    const w = {};
+    if (!ep) return w;
+    for (const x of TEXTS) {
+      const v = x.edit === 'list' ? words[kind][x.id] : x.edit === 'chart' ? words.chart[ep.id]?.[x.id] : undefined;
+      if (typeof v === 'string') w[x.id] = v;
+    }
+    return w;
+  }, [ep, kind, words]);
+  const wordsKey = JSON.stringify(myWords);
+  const rewritten = Object.keys(myWords).length;
+  const changed = rewritten > 0 || TEXTS.some(x => ep && shown[x.id] !== textDefault(x, !!ep.blind));
+  const wordsOf = x => (typeof myWords[x.id] === 'string' ? myWords[x.id] : x.def ? x.def(ep, n) : '');
+  const shownText = x => (x.def ? wordsOf(x).replace(/\n/g, ' ').replace(x.id === 'badge' ? /#\d+/ : /$^/, `#${n}`) : x.sample(ep, n));
+  const setWord = (x, v) => {
+    const isDef = v === x.def(ep, n);
+    setWords(all => {
+      const next = { ...all };
+      if (x.edit === 'list') {
+        const o = { ...all[kind] };
+        if (isDef) delete o[x.id]; else o[x.id] = v;
+        next[kind] = o; storeWords(kind, o);
+      } else {
+        const c = { ...all.chart }, o = { ...(c[ep.id] || {}) };
+        if (isDef) delete o[x.id]; else o[x.id] = v;
+        if (Object.keys(o).length) c[ep.id] = o; else delete c[ep.id];
+        next.chart = c; storeWords('chart', c);
+      }
+      return next;
+    });
+    setPeek(x.at);
+  };
+  const an = useMemo(() => (ep ? postFor(ep, n, { nameHidden: !shown.name }) : null), [ep, n, shown.name]);
   const setText = (x, on) => {
     const def = textDefault(x, kind === 'blind');
     const next = { ...myTexts };
@@ -99,19 +136,24 @@ export default function ChartGame() {
   };
   const resetTexts = () => {
     setTexts(all => ({ ...all, [kind]: {} }));
-    setPeek(null);
+    setWords(all => {
+      const c = { ...all.chart }; delete c[ep.id];
+      storeWords(kind, {}); storeWords('chart', c);
+      return { ...all, [kind]: {}, chart: c };
+    });
+    setPeek(null); setEditing(null);
     try { localStorage.removeItem(TEXT_KEY(kind)); } catch {}
   };
-  useEffect(() => { setPeek(null); }, [selId]);
+  useEffect(() => { setPeek(null); setEditing(null); }, [selId]);
 
   // A fresh player whenever the chart, the game number or the texts change; frame 0 as the poster
   // (or the moment of the text that was just switched, so the change shows straight away).
   useEffect(() => {
     if (!ep || !canvasRef.current) return;
     stopRef.current?.();
-    gameRef.current = createGame(canvasRef.current, ep, { gameNo: n, texts: myTexts });
+    gameRef.current = createGame(canvasRef.current, ep, { gameNo: n, texts: myTexts, words: myWords });
     gameRef.current.draw(peek ?? 0);
-  }, [ep, n, textsKey, peek]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ep, n, textsKey, wordsKey, peek]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A video made earlier for this chart + number is still there when you come back to post.
   useEffect(() => {
@@ -277,27 +319,50 @@ export default function ChartGame() {
                 <Type className="w-4 h-4 text-amber-300 flex-shrink-0" />
                 <span className="flex-1 min-w-0">
                   <span className="block text-xs font-bold text-white">Texts on screen</span>
-                  <span className="block text-[10px] text-white/45">{changed ? `Your choice: ${offCount} of ${TEXTS.length} lines off` : 'Recommended look · tap to choose'} · all {kind === 'blind' ? 'no-clue' : 'famous'} charts</span>
+                  <span className="block text-[10px] text-white/45">{changed ? `Your choice: ${offCount} of ${TEXTS.length} off${rewritten ? `, ${rewritten} rewritten` : ''}` : 'Recommended look · tap to choose or rewrite'} · all {kind === 'blind' ? 'no-clue' : 'famous'} charts</span>
                 </span>
                 <ChevronDown className={`w-4 h-4 text-white/40 transition-transform ${showTexts ? 'rotate-180' : ''}`} />
               </button>
               {showTexts && (
                 <div className="px-3 pb-3 space-y-3">
-                  <p className="text-[11px] text-white/50 leading-snug">Tap a line to switch it on or off. The picture above jumps to that moment so you can see it. Tap Preview to watch the whole video.</p>
+                  <p className="text-[11px] text-white/50 leading-snug">Tap a line to switch it on or off. Tap ✏️ to write your own words. The picture above jumps to that moment so you can see it. Tap Preview to watch the whole video.</p>
                   {TEXT_GROUPS.map(g => (
                     <div key={g} className="space-y-1">
                       <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest">{g}</p>
                       {TEXTS.filter(x => x.group === g).map(x => {
-                        const on = shown[x.id];
+                        const on = shown[x.id], own = typeof myWords[x.id] === 'string', open = editing === x.id;
                         return (
                           <div key={x.id}>
-                            <button role="switch" aria-checked={on} onClick={() => setText(x, !on)} disabled={busy}
-                              className={`w-full rounded-lg border px-2.5 py-2 flex items-center gap-2.5 text-left ${on ? 'border-white/15 bg-white/5' : 'border-white/5 bg-transparent'}`}>
-                              <span className={`relative w-8 h-[18px] rounded-full flex-shrink-0 transition-colors ${on ? 'bg-emerald-500' : 'bg-white/15'}`}>
-                                <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`} />
-                              </span>
-                              <span className={`flex-1 min-w-0 text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{x.sample(ep, n)}</span>
-                            </button>
+                            <div className={`rounded-lg border flex items-stretch ${on ? 'border-white/15 bg-white/5' : 'border-white/5 bg-transparent'}`}>
+                              <button role="switch" aria-checked={on} onClick={() => setText(x, !on)} disabled={busy}
+                                className="flex-1 min-w-0 px-2.5 py-2 flex items-center gap-2.5 text-left">
+                                <span className={`relative w-8 h-[18px] rounded-full flex-shrink-0 transition-colors ${on ? 'bg-emerald-500' : 'bg-white/15'}`}>
+                                  <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`} />
+                                </span>
+                                <span className={`flex-1 min-w-0 text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{shownText(x)}{own && <span className="ml-1 text-[10px] text-amber-300/90 no-underline">(yours)</span>}</span>
+                              </button>
+                              {x.def && (
+                                <button onClick={() => { setEditing(open ? null : x.id); setPeek(x.at); }} disabled={busy} aria-label={`Rewrite: ${shownText(x)}`}
+                                  className={`px-3 border-l border-white/10 text-sm ${open ? 'bg-amber-400/15' : ''}`}>✏️</button>
+                              )}
+                            </div>
+                            {open && x.def && (
+                              <div className="mt-1 rounded-lg border border-amber-400/30 bg-amber-400/5 p-2 space-y-1.5">
+                                {x.lines > 1 ? (
+                                  <textarea value={wordsOf(x)} rows={x.lines} onChange={e => setWord(x, e.target.value.split('\n').slice(0, x.lines).map(l => l.slice(0, 80)).join('\n'))} disabled={busy}
+                                    className="input-field text-base py-1.5 w-full leading-snug" aria-label={`Your words for: ${x.def(ep, n).replace(/\n/g, ' ')}`} />
+                                ) : (
+                                  <input value={wordsOf(x)} onChange={e => setWord(x, e.target.value.slice(0, 80))} disabled={busy}
+                                    className="input-field text-base py-1.5 w-full" aria-label={`Your words for: ${x.def(ep, n)}`} />
+                                )}
+                                <p className="text-[10px] text-white/45 leading-snug">
+                                  {x.lines > 1 ? `One line per row (${x.lines} rows). ` : ''}
+                                  {x.id === 'badge' ? 'Keep a # number in it and it goes up by itself with each game. ' : ''}
+                                  {x.edit === 'list' ? `Used on all ${kind === 'blind' ? 'no-clue' : 'famous'} charts.` : 'Only for this chart.'}
+                                  {own && <> <button onClick={() => setWord(x, x.def(ep, n))} className="underline text-white/60">Use the original words</button></>}
+                                </p>
+                              </div>
+                            )}
                             {x.keep && !on && <p className="text-[10px] text-amber-300/90 mt-1 leading-snug">Recommended: keep this on. It protects your channel on a finance topic.</p>}
                           </div>
                         );
