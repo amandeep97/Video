@@ -235,8 +235,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
         alpha: revealed && up ? 1 - 0.65 * strike : 1, strike: up ? strike : 0, glow: revealed && !up ? 'rgba(239,68,68,0.85)' : null, blur: 36 },
     ], MID, 330, 900);
     ctx.restore();
-    if (!revealed) text(ctx, 'Guess before the reveal 👇', MID, 425, F(600, 46), COL.white, 'center', 0.88);
-    else text(ctx, up ? 'Answer: UP 📈' : 'Answer: DOWN 📉', MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2));
+    if (revealed) text(ctx, up ? 'Answer: UP 📈' : 'Answer: DOWN 📉', MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2));
     ctx.restore();
   }
   if (nameIn > 0) {
@@ -336,14 +335,16 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   ctx.save(); ctx.fillStyle = tipCol; ctx.globalAlpha = 0.25; ctx.beginPath(); ctx.arc(tipX, tipY, halo, 0, 7); ctx.fill();
   ctx.globalAlpha = 1; ctx.shadowColor = tipCol; ctx.shadowBlur = 24; ctx.beginPath(); ctx.arc(tipX, tipY, 8, 0, 7); ctx.fill(); ctx.restore();
 
-  // % tag: setup change at the tip, then the reveal's extreme (marked with a ring)
-  let tag, tagCol, ax, ay;
+  // % tag: setup change at the tip, then the reveal's extreme (marked with a ring).
+  // No-clue charts show it only after the reveal.
+  let tag = null, tagCol, ax, ay;
   if (xi !== null) {
     tag = fmtPct(move, false, ep.blind); tagCol = ansCol; ax = xc(xi); ay = yOf(m.extVal(xi));
     ctx.save(); ctx.strokeStyle = ansCol; ctx.lineWidth = 3; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(ax, ay, 11, 0, 7); ctx.stroke(); ctx.restore();
-  } else {
+  } else if (!ep.blind) {
     const v = m.setupTag(Math.min(k, Fz)); tag = fmtPct(v, true, ep.blind); tagCol = v >= 0 ? COL.green : COL.red; ax = tipX; ay = tipY;
   }
+  if (tag) {
   ctx.save(); ctx.font = F(900, 40); const tw = ctx.measureText(tag).width; ctx.restore();
   const pw = tw + 36, ph = 60;
   let px = ax - pw - 20, py = ay - ph - 16;
@@ -355,6 +356,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   pill(ctx, px, py, pw, ph, tagCol);
   text(ctx, tag, px + pw / 2, py + 43, F(900, 40), '#FFFFFF');
   ctx.restore();
+  }
 
   // 3-2-1 over the hidden future (or the middle of the chart if that's too narrow)
   if (t >= T.count && t < T.reveal) {
@@ -422,15 +424,14 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   }
   const a2 = win(t, T.rallyEnd, T.reveal, 0.2);
   if (a2 > 0) {
-    text(ctx, 'What happened next? 🤔', MID, CAP.y + 82, F(800, 52), COL.white, 'center', a2);
     const pb = (x, label, col, phase) => {
       const s = 1 + 0.045 * Math.max(0, Math.sin(2 * Math.PI * 1.6 * (t - T.rallyEnd) + phase));
-      ctx.save(); ctx.globalAlpha = a2; ctx.translate(x, CAP.y + 165); ctx.scale(s, s);
+      ctx.save(); ctx.globalAlpha = a2; ctx.translate(x, CAP.y + 122); ctx.scale(s, s);
       pill(ctx, -170, -50, 340, 100, col); text(ctx, label, 0, 20, F(900, 56), '#FFFFFF');
       ctx.restore();
     };
     pb(MID - 200, '↑ UP', COL.green, 0); pb(MID + 200, '↓ DOWN', COL.red, Math.PI);
-    text(ctx, 'Comment before the reveal 👇', MID, CAP.y + 290, F(700, 40), COL.muted, 'center', a2);
+    text(ctx, 'Comment before the reveal 👇', MID, CAP.y + 258, F(700, 42), COL.muted, 'center', a2);
   }
   const a3 = win(t, T.reveal, T.lesson, 0.2);
   if (a3 > 0) {
