@@ -343,8 +343,11 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   if (px < PANEL.x + 14) px = ax + 20;
   if (py < PANEL.y + 82) py = ay + 16;
   if (py + ph > PANEL.y + PANEL.h - 50) py = ay - ph - 16;
+  // fades out under the end screen so it doesn't show through next to its text
+  ctx.save(); ctx.globalAlpha *= 1 - sm((t - T.cta) / 0.25);
   pill(ctx, px, py, pw, ph, tagCol);
   text(ctx, tag, px + pw / 2, py + 43, F(900, 40), '#FFFFFF');
+  ctx.restore();
 
   // 3-2-1 over the hidden future (or the middle of the chart if that's too narrow)
   if (t >= T.count && t < T.reveal) {
