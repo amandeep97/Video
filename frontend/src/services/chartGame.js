@@ -47,6 +47,52 @@ export function fmtUnits(d, unit) {
 }
 
 // ── fonts ────────────────────────────────────────────────────────────────────
+// ── texts on screen: each one can be switched off in the app ────────────────
+// "on" is the recommended look; "onBlind" overrides it for no-clue charts.
+// sample(ep, gameNo) shows the exact words for that chart; at is a moment it's on screen.
+export const TEXTS = [
+  { id: 'badge', at: 1.5, group: 'Top', sample: (ep, n) => `📊 CHART GAME #${n || 1}`, on: true },
+  { id: 'title', at: 1.5, group: 'Top', sample: () => 'UP or DOWN?', on: true },
+  { id: 'guess', at: 1.5, group: 'Top', sample: () => 'Guess before the reveal 👇', on: false },
+  { id: 'answer', at: 10.4, group: 'Top', sample: ep => `Answer: ${ep.answer} ${ep.answer === 'UP' ? '📈' : '📉'}`, on: true },
+  { id: 'move', at: 13.6, group: 'Top', sample: ep => `${ep.banner.move[0]} → ${ep.banner.move[1]}  ${ep.banner.move[2]}`, on: true },
+  { id: 'dates', at: 13.6, group: 'Top', sample: ep => ep.banner.dates, on: true },
+  { id: 'src', at: 1.5, group: 'Chart', sample: ep => ep.src, on: true },
+  { id: 'hidden', at: 1.5, group: 'Chart', sample: () => 'NAME HIDDEN 🙈', on: true },
+  { id: 'pct', at: 4.5, group: 'Chart', sample: ep => `${setupPct(ep)} (% label before the answer)`, on: true, onBlind: false },
+  { id: 'pctAfter', at: 11.6, group: 'Chart', sample: ep => `${ep.banner.move[2]} (% label after the answer)`, on: true },
+  { id: 'ticks', at: 7.2, group: 'Chart', sample: ep => ep.ticks.slice(0, 3).map(x => x[1]).join(', ') + ' (time labels)', on: true },
+  { id: 'future', at: 7.2, group: 'Chart', sample: ep => ep.future, on: true },
+  { id: 'hint', at: 1.5, group: 'Bottom box, before the answer', sample: ep => ep.hint, on: true },
+  { id: 'setup', at: 4.5, group: 'Bottom box, before the answer', sample: ep => ep.setup.join(' '), on: true },
+  { id: 'question', at: 7.2, group: 'Bottom box, before the answer', sample: () => 'What happened next? 🤔', on: false },
+  { id: 'comment', at: 7.2, group: 'Bottom box, before the answer', sample: () => 'Comment before the reveal 👇', on: true },
+  { id: 'counterLabel', at: 11.6, group: 'Bottom box, after the answer', sample: ep => ep.counter.label, on: true },
+  { id: 'counterValue', at: 11.6, group: 'Bottom box, after the answer', sample: ep => counterText(ep), on: true },
+  { id: 'counterNote', at: 11.6, group: 'Bottom box, after the answer', sample: ep => ep.counter.note, on: true },
+  { id: 'lesson', at: 16.6, group: 'Bottom box, after the answer', sample: ep => `💡 LESSON: ${ep.lesson.join(' ')}`, on: true },
+  { id: 'endAsk', at: 18.0, group: 'End screen', sample: () => 'Did you guess right?', on: true },
+  { id: 'endComment', at: 18.0, group: 'End screen', sample: () => 'Comment ✅ or ❌', on: true },
+  { id: 'share', at: 18.0, group: 'End screen', sample: () => '📤 Send this to a friend who trades', on: true },
+  { id: 'daily', at: 18.0, group: 'End screen', sample: () => 'New chart every day 🔔', on: true },
+  { id: 'disclaimer', at: 1.5, group: 'Always', sample: () => DISCLAIMER, on: true, keep: true },
+];
+const DISCLAIMER = 'Real past prices · for education only · not financial advice';
+export const textDefault = (x, blind) => (blind && 'onBlind' in x ? x.onBlind : x.on);
+// choices: { id: true|false } saved by the app; anything missing uses the recommended look
+export function textsFor(ep, choices = {}) {
+  const S = {};
+  for (const x of TEXTS) S[x.id] = typeof choices?.[x.id] === 'boolean' ? choices[x.id] : textDefault(x, !!ep.blind);
+  return S;
+}
+function setupPct(ep) { const m = getModel(ep); return fmtPct(m.setupTag(m.Fz), true, ep.blind); }
+function counterText(ep) {
+  const m = getModel(ep), c = ep.counter, d = m.extVal(ep.ext) - m.ref;
+  if (c.kind === 'pips') return `${d < 0 ? '−' : '+'}${Math.round(Math.abs(d) / (c.pip || 1e-4)).toLocaleString('en-US')} pips`;
+  if (c.kind === 'move') return fmtUnits(d, c.unit);
+  return `${c.baseText} → ${fmtMoney(c.base * m.extVal(ep.ext) / m.ref, c.ccy)}`;
+}
+
 export async function loadGameFonts() {
   try {
     await Promise.race([
@@ -178,7 +224,7 @@ const pill = (ctx, x, y, w, h, fill, stroke) => {
 };
 
 // ── one frame ────────────────────────────────────────────────────────────────
-function drawFrame(ctx, t, m, gameNo, glow) {
+function drawFrame(ctx, t, m, gameNo, glow, S) {
   const { ep, B, N, Fz, up, cam, ext, ref } = m;
   const f = clamp(Math.round(t * FPS), 0, NF);
   const n = m.vis[f];
@@ -217,8 +263,10 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   if (punch > 0.0005) { ctx.translate(MID, 860); ctx.scale(1 + punch, 1 + punch); ctx.translate(-MID, -860); }
 
   // ── top: badge + hook → answer → name ──
-  pill(ctx, MID - 210, 112, 420, 64, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.55)');
-  text(ctx, `📊 CHART GAME #${gameNo}`, MID, 157, F(800, 32), COL.amber, 'center', 1, '3px', 380);
+  if (S.badge) {
+    pill(ctx, MID - 210, 112, 420, 64, 'rgba(251,191,36,0.12)', 'rgba(251,191,36,0.55)');
+    text(ctx, `📊 CHART GAME #${gameNo}`, MID, 157, F(800, 32), COL.amber, 'center', 1, '3px', 380);
+  }
 
   const nameIn = sm((t - T.name) / 0.35);
   if (nameIn < 1) {
@@ -227,7 +275,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     ctx.save(); ctx.translate(MID, 330); ctx.scale(beat, beat); ctx.translate(-MID, -330);
     const strike = revealed ? outCubic((t - T.reveal - 0.05) / 0.3) : 0;
     const big = F(900, 150), mid = F(800, 96);
-    rich(ctx, [
+    if (S.title) rich(ctx, [
       { text: up && revealed ? 'UP!' : 'UP', font: big, color: COL.green, size: 150,
         alpha: revealed && !up ? 1 - 0.65 * strike : 1, strike: up ? 0 : strike, glow: revealed && up ? 'rgba(34,197,94,0.85)' : null, blur: 36 },
       { text: ' or ', font: mid, color: 'rgba(248,250,252,0.6)' },
@@ -235,7 +283,8 @@ function drawFrame(ctx, t, m, gameNo, glow) {
         alpha: revealed && up ? 1 - 0.65 * strike : 1, strike: up ? strike : 0, glow: revealed && !up ? 'rgba(239,68,68,0.85)' : null, blur: 36 },
     ], MID, 330, 900);
     ctx.restore();
-    if (revealed) text(ctx, up ? 'Answer: UP 📈' : 'Answer: DOWN 📉', MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2));
+    if (!revealed) { if (S.guess) text(ctx, 'Guess before the reveal 👇', MID, 425, F(600, 46), COL.white, 'center', 0.88); }
+    else if (S.answer) text(ctx, up ? 'Answer: UP 📈' : 'Answer: DOWN 📉', MID, 428, F(800, 52), ansCol, 'center', sm((t - T.reveal) / 0.2));
     ctx.restore();
   }
   if (nameIn > 0) {
@@ -245,21 +294,21 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     rich(ctx, [{ text: ep.name, font: F(900, 150), color: COL.white, glow: `rgba(${ansRGB},0.75)`, blur: 34 }], MID, 330, 900);
     ctx.restore();
     const [a, b, p] = ep.banner.move;
-    rich(ctx, [
+    if (S.move) rich(ctx, [
       { text: a, font: F(800, 54), color: COL.white },
       { text: '  →  ', font: F(700, 54), color: COL.muted },
       { text: b, font: F(900, 54), color: ansCol },
       { text: `   ${p}`, font: F(900, 54), color: ansCol },
     ], MID, 420, 880);
-    text(ctx, ep.banner.dates, MID, 482, F(600, 36), COL.muted, 'center', 1, '0px', 880);
+    if (S.dates) text(ctx, ep.banner.dates, MID, 482, F(600, 36), COL.muted, 'center', 1, '0px', 880);
     ctx.restore();
   }
 
   // ── chart panel ──
   rr(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 30);
   ctx.fillStyle = 'rgba(255,255,255,0.035)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.lineWidth = 2; ctx.stroke();
-  text(ctx, ep.src, PANEL.x + 26, PANEL.y + 48, F(700, 26), COL.muted, 'left', 1, '2px', 560);
-  if (t < T.name) text(ctx, 'NAME HIDDEN 🙈', PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px');
+  if (S.src) text(ctx, ep.src, PANEL.x + 26, PANEL.y + 48, F(700, 26), COL.muted, 'left', 1, '2px', 560);
+  if (t < T.name) { if (S.hidden) text(ctx, 'NAME HIDDEN 🙈', PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px'); }
   else text(ctx, ep.ticker, PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.white, 'right', nameIn, '2px', 320);
 
   ctx.save();
@@ -336,12 +385,13 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   ctx.globalAlpha = 1; ctx.shadowColor = tipCol; ctx.shadowBlur = 24; ctx.beginPath(); ctx.arc(tipX, tipY, 8, 0, 7); ctx.fill(); ctx.restore();
 
   // % tag: setup change at the tip, then the reveal's extreme (marked with a ring).
-  // No-clue charts show it only after the reveal.
+  // No-clue charts show it only after the reveal (unless the user switches it on).
   let tag = null, tagCol, ax, ay;
   if (xi !== null) {
-    tag = fmtPct(move, false, ep.blind); tagCol = ansCol; ax = xc(xi); ay = yOf(m.extVal(xi));
+    if (S.pctAfter) { tag = fmtPct(move, false, ep.blind); tagCol = ansCol; }
+    ax = xc(xi); ay = yOf(m.extVal(xi));
     ctx.save(); ctx.strokeStyle = ansCol; ctx.lineWidth = 3; ctx.globalAlpha = 0.9; ctx.beginPath(); ctx.arc(ax, ay, 11, 0, 7); ctx.stroke(); ctx.restore();
-  } else if (!ep.blind) {
+  } else if (S.pct) {
     const v = m.setupTag(Math.min(k, Fz)); tag = fmtPct(v, true, ep.blind); tagCol = v >= 0 ? COL.green : COL.red; ax = tipX; ay = tipY;
   }
   if (tag) {
@@ -376,7 +426,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   const nowX = futX0;
   ctx.save(); ctx.font = F(700, 26);
   let lastR = -Infinity;
-  for (const [i, label] of ep.ticks) if (i < n) {
+  if (S.ticks) for (const [i, label] of ep.ticks) if (i < n) {
     const x = xOf(i), w = ctx.measureText(label).width, right = x + 76 > PANEL.x + PANEL.w - 14;
     const x0 = right ? x - 6 - w : x + 6;
     const near = x > nowX - 134 && x < nowX + 58 ? 1 - nowA : 1;
@@ -386,7 +436,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     }
   }
   ctx.restore();
-  if (futA > 0 && futW > 90) {
+  if (S.future && futA > 0 && futW > 90) {
     // a long label ("NEXT 13 HOURS?") moves right of the NOW pill instead of running into it
     ctx.save(); ctx.font = F(800, 26); const fw = ctx.measureText(ep.future).width; ctx.restore();
     const clear = (futW - fw) / 2 >= 64;
@@ -397,48 +447,73 @@ function drawFrame(ctx, t, m, gameNo, glow) {
 
   // CTA over the chart at the end
   const ctaA = sm((t - T.cta) / 0.25);
-  if (ctaA > 0) {
+  // the lines that are switched on, kept centred on the chart
+  const endLines = [
+    S.endAsk && ['Did you guess right?', F(900, 66), COL.white, 110],
+    S.endComment && ['Comment ✅ or ❌', F(900, 76), COL.white, 108],
+    S.share && ['📤 Send this to a friend who trades', F(800, 46), COL.blue, 82],
+    S.daily && ['New chart every day 🔔', F(700, 42), COL.amber, 0],
+  ].filter(Boolean);
+  if (ctaA > 0 && endLines.length) {
     ctx.save(); ctx.globalAlpha = ctaA;
     rr(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 30); ctx.fillStyle = 'rgba(3,5,10,0.82)'; ctx.fill();
     const s = 0.85 + 0.15 * outBack((t - T.cta) / 0.4);
     ctx.translate(MID, 880); ctx.scale(s, s); ctx.translate(-MID, -880);
-    text(ctx, 'Did you guess right?', MID, 740, F(900, 66), COL.white, 'center', 1, '0px', 860);
-    text(ctx, 'Comment ✅ or ❌', MID, 850, F(900, 76), COL.white, 'center', 1, '0px', 860);
-    text(ctx, '📤 Send this to a friend who trades', MID, 958, F(800, 46), COL.blue, 'center', 1, '0px', 860);
-    text(ctx, 'New chart every day 🔔', MID, 1040, F(700, 42), COL.amber, 'center', 1, '0px', 860);
+    const ys = []; let y = 0;
+    endLines.forEach(([, , , gap]) => { ys.push(y); y += gap; });
+    const shift = 890 - (ys[0] + ys[ys.length - 1]) / 2;
+    endLines.forEach(([s, font, col], i) => text(ctx, s, MID, ys[i] + shift, font, col, 'center', 1, '0px', 860));
     ctx.restore();
   }
 
   // ── caption box ──
-  const lessonA = sm((t - T.lesson) / 0.3);
-  rr(ctx, CAP.x, CAP.y, CAP.w, CAP.h, 30);
-  ctx.fillStyle = 'rgba(255,255,255,0.045)'; ctx.fill();
-  ctx.strokeStyle = lessonA > 0 ? `rgba(251,191,36,${0.15 + 0.5 * lessonA})` : 'rgba(255,255,255,0.08)'; ctx.lineWidth = lessonA > 0 ? 3 : 2; ctx.stroke();
+  const lessonA = S.lesson ? sm((t - T.lesson) / 0.3) : 0;
+  const counterOn = S.counterLabel || S.counterValue || S.counterNote;
+  // the box's parts, in time order; neighbours that are both on make one stretch
+  const parts = [[-1, 3.0, S.hint], [3.0, T.rallyEnd, S.setup], [T.rallyEnd, T.reveal, true], [T.reveal, T.lesson, counterOn], [T.lesson, Infinity, S.lesson]];
+  let boxA = 0;
+  for (let i = 0; i < parts.length; i++) {
+    if (!parts[i][2]) continue;
+    let j = i; while (j + 1 < parts.length && parts[j + 1][2]) j++;
+    boxA = Math.max(boxA, win(t, parts[i][0], parts[j][1]));
+    i = j;
+  }
+  if (boxA > 0) {
+    ctx.save(); ctx.globalAlpha = boxA;
+    rr(ctx, CAP.x, CAP.y, CAP.w, CAP.h, 30);
+    ctx.fillStyle = 'rgba(255,255,255,0.045)'; ctx.fill();
+    ctx.strokeStyle = lessonA > 0 ? `rgba(251,191,36,${0.15 + 0.5 * lessonA})` : 'rgba(255,255,255,0.08)'; ctx.lineWidth = lessonA > 0 ? 3 : 2; ctx.stroke();
+    ctx.restore();
+  }
   const cy = CAP.y + CAP.h / 2;
   const a0 = win(t, -1, 3.1);
-  if (a0 > 0) text(ctx, ep.hint, MID, cy + 18, F(800, 54), COL.white, 'center', a0, '0px', 860);
+  if (a0 > 0 && S.hint) text(ctx, ep.hint, MID, cy + 18, F(800, 54), COL.white, 'center', a0, '0px', 860);
   const a1 = win(t, 3.0, T.rallyEnd);
-  if (a1 > 0) {
+  if (a1 > 0 && S.setup) {
     text(ctx, ep.setup[0], MID, cy - 14, F(900, 66), setCol, 'center', a1, '0px', 860);
     text(ctx, ep.setup[1], MID, cy + 64, F(700, 50), COL.white, 'center', a1, '0px', 860);
   }
   const a2 = win(t, T.rallyEnd, T.reveal, 0.2);
   if (a2 > 0) {
+    // the UP / DOWN buttons, with the question above and the comment line below if they're on
+    const q = S.question, cm = S.comment;
+    const btnY = q && cm ? 165 : q ? 205 : cm ? 122 : 165;
+    if (q) text(ctx, 'What happened next? 🤔', MID, CAP.y + (cm ? 82 : 100), F(800, 52), COL.white, 'center', a2);
     const pb = (x, label, col, phase) => {
       const s = 1 + 0.045 * Math.max(0, Math.sin(2 * Math.PI * 1.6 * (t - T.rallyEnd) + phase));
-      ctx.save(); ctx.globalAlpha = a2; ctx.translate(x, CAP.y + 122); ctx.scale(s, s);
+      ctx.save(); ctx.globalAlpha = a2; ctx.translate(x, CAP.y + btnY); ctx.scale(s, s);
       pill(ctx, -170, -50, 340, 100, col); text(ctx, label, 0, 20, F(900, 56), '#FFFFFF');
       ctx.restore();
     };
     pb(MID - 200, '↑ UP', COL.green, 0); pb(MID + 200, '↓ DOWN', COL.red, Math.PI);
-    text(ctx, 'Comment before the reveal 👇', MID, CAP.y + 258, F(700, 42), COL.muted, 'center', a2);
+    if (cm) text(ctx, 'Comment before the reveal 👇', MID, CAP.y + (q ? 290 : 258), F(700, q ? 40 : 42), COL.muted, 'center', a2);
   }
   const a3 = win(t, T.reveal, T.lesson, 0.2);
   if (a3 > 0) {
     const c = ep.counter;
-    text(ctx, c.label, MID, CAP.y + 92, F(700, 46), COL.white, 'center', a3 * 0.9, '0px', 860);
+    if (S.counterLabel) text(ctx, c.label, MID, CAP.y + 92, F(700, 46), COL.white, 'center', a3 * 0.9, '0px', 860);
     ctx.save(); ctx.globalAlpha = a3;
-    if (c.kind === 'pips') {
+    if (!S.counterValue) { /* switched off */ } else if (c.kind === 'pips') {
       const pips = xi !== null ? (m.extVal(xi) - ref) / (c.pip || 1e-4) : 0;
       rich(ctx, [{ text: `${pips < 0 ? '−' : '+'}${Math.round(Math.abs(pips)).toLocaleString('en-US')} pips`, font: F(900, 84), color: ansCol, glow: `rgba(${ansRGB},0.6)`, blur: 20 },
         { text: t >= T.name ? ' 😱' : '', font: F(900, 70), color: COL.white }], MID, CAP.y + 196, 860);
@@ -456,7 +531,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
       ], MID, CAP.y + 192, 860);
     }
     ctx.restore();
-    text(ctx, c.note, MID, CAP.y + 270, F(600, 34), COL.muted, 'center', a3, '0px', 860);
+    if (S.counterNote) text(ctx, c.note, MID, CAP.y + 270, F(600, 34), COL.muted, 'center', a3, '0px', 860);
   }
   if (lessonA > 0) {
     const [l1, l2, l3] = ep.lesson;
@@ -466,7 +541,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     text(ctx, l3, MID, CAP.y + 284, F(700, 44, 'italic'), COL.amber, 'center', sm((t - T.lesson - 1.1) / 0.3), '0px', 860);
   }
 
-  text(ctx, 'Real past prices · for education only · not financial advice', MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860);
+  if (S.disclaimer) text(ctx, DISCLAIMER, MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860);
 
   ctx.restore(); // shake
 
@@ -485,14 +560,15 @@ function drawFrame(ctx, t, m, gameNo, glow) {
 
 // A ready-to-use player for one episode on one canvas (any size, 9:16).
 // draw(t) paints the frame at t seconds, including the seamless loop back to frame 0.
-export function createGame(canvas, ep, { gameNo = 1 } = {}) {
+export function createGame(canvas, ep, { gameNo = 1, texts } = {}) {
   const m = getModel(ep);
+  const S = textsFor(ep, texts);
   const ctx = canvas.getContext('2d');
   const scale = canvas.width / LW;
   const glow = document.createElement('canvas');
   glow.width = Math.max(2, Math.round(canvas.width / 6)); glow.height = Math.max(2, Math.round(canvas.height / 6));
   let first = null;
-  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); drawFrame(c, t, m, gameNo, glow); c.setTransform(1, 0, 0, 1, 0, 0); };
+  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); drawFrame(c, t, m, gameNo, glow, S); c.setTransform(1, 0, 0, 1, 0, 0); };
   // Frame 0, kept for the loop. Call prime() before playing so the loop point costs nothing.
   const prime = () => {
     if (!first) { first = document.createElement('canvas'); first.width = canvas.width; first.height = canvas.height; }

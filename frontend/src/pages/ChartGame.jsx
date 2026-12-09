@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Gamepad2, TrendingUp, TrendingDown, RotateCcw, Volume2,
+  ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Gamepad2, TrendingUp, TrendingDown, RotateCcw, Volume2, Type, ChevronDown,
 } from 'lucide-react';
 import {
   createGame, loadGameFonts, soundtrackBuffer, postFor, getPosted, markPosted, unmarkPosted, nextGameNumber, LW, LH, TOTAL,
+  TEXTS, textDefault, textsFor,
 } from '../services/chartGame.js';
 import { recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
@@ -17,6 +18,10 @@ const TABS = [
 ];
 const TAB_KEY = 'cg_tab';
 const savedTab = () => { try { return localStorage.getItem(TAB_KEY) === 'blind' ? 'blind' : 'famous'; } catch { return 'famous'; } };
+// which texts are on screen: the user's own choice, one set per chart list
+const TEXT_KEY = kind => `cg_texts_${kind}`;
+const savedTexts = kind => { try { const o = JSON.parse(localStorage.getItem(TEXT_KEY(kind)) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } };
+const TEXT_GROUPS = [...new Set(TEXTS.map(x => x.group))];
 
 function AnswerChip({ up }) {
   return (
@@ -38,6 +43,9 @@ export default function ChartGame() {
   const [progress, setProgress] = useState(0);
   const [video, setVideo] = useState(null);
   const [err, setErr] = useState('');
+  const [texts, setTexts] = useState(() => ({ famous: savedTexts('famous'), blind: savedTexts('blind') }));
+  const [showTexts, setShowTexts] = useState(false);
+  const [peek, setPeek] = useState(null); // the moment the thumbnail shows after a text is switched
   const canvasRef = useRef(null);
   const gameRef = useRef(null);
   const stopRef = useRef(null);
@@ -75,13 +83,35 @@ export default function ChartGame() {
   const vidKey = ep ? `cg:${ep.id}:${n}` : null;
   const an = useMemo(() => (ep ? postFor(ep, n) : null), [ep, n]);
 
-  // A fresh player whenever the chart or the game number changes; frame 0 as the poster.
+  const kind = ep?.blind ? 'blind' : 'famous';
+  const myTexts = texts[kind];
+  const textsKey = JSON.stringify(myTexts);
+  const shown = useMemo(() => (ep ? textsFor(ep, myTexts) : {}), [ep, textsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const offCount = TEXTS.filter(x => shown[x.id] === false).length;
+  const changed = TEXTS.some(x => ep && shown[x.id] !== textDefault(x, !!ep.blind));
+  const setText = (x, on) => {
+    const def = textDefault(x, kind === 'blind');
+    const next = { ...myTexts };
+    if (on === def) delete next[x.id]; else next[x.id] = on;
+    setTexts(all => ({ ...all, [kind]: next }));
+    setPeek(x.at);
+    try { localStorage.setItem(TEXT_KEY(kind), JSON.stringify(next)); } catch {}
+  };
+  const resetTexts = () => {
+    setTexts(all => ({ ...all, [kind]: {} }));
+    setPeek(null);
+    try { localStorage.removeItem(TEXT_KEY(kind)); } catch {}
+  };
+  useEffect(() => { setPeek(null); }, [selId]);
+
+  // A fresh player whenever the chart, the game number or the texts change; frame 0 as the poster
+  // (or the moment of the text that was just switched, so the change shows straight away).
   useEffect(() => {
     if (!ep || !canvasRef.current) return;
     stopRef.current?.();
-    gameRef.current = createGame(canvasRef.current, ep, { gameNo: n });
-    gameRef.current.draw(0);
-  }, [ep, n]);
+    gameRef.current = createGame(canvasRef.current, ep, { gameNo: n, texts: myTexts });
+    gameRef.current.draw(peek ?? 0);
+  }, [ep, n, textsKey, peek]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // A video made earlier for this chart + number is still there when you come back to post.
   useEffect(() => {
@@ -239,6 +269,47 @@ export default function ChartGame() {
                 </button>
                 <p className="text-[10px] text-white/30 leading-snug">{Math.round(TOTAL)} s, loops smoothly (replays count as views). Text stays clear of the Shorts buttons.</p>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-black/20">
+              <button onClick={() => setShowTexts(v => !v)} disabled={busy} aria-expanded={showTexts}
+                className="w-full px-3 py-2.5 flex items-center gap-2 text-left">
+                <Type className="w-4 h-4 text-amber-300 flex-shrink-0" />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-xs font-bold text-white">Texts on screen</span>
+                  <span className="block text-[10px] text-white/45">{changed ? `Your choice: ${offCount} of ${TEXTS.length} lines off` : 'Recommended look · tap to choose'} · all {kind === 'blind' ? 'no-clue' : 'famous'} charts</span>
+                </span>
+                <ChevronDown className={`w-4 h-4 text-white/40 transition-transform ${showTexts ? 'rotate-180' : ''}`} />
+              </button>
+              {showTexts && (
+                <div className="px-3 pb-3 space-y-3">
+                  <p className="text-[11px] text-white/50 leading-snug">Tap a line to switch it on or off. The picture above jumps to that moment so you can see it. Tap Preview to watch the whole video.</p>
+                  {TEXT_GROUPS.map(g => (
+                    <div key={g} className="space-y-1">
+                      <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest">{g}</p>
+                      {TEXTS.filter(x => x.group === g).map(x => {
+                        const on = shown[x.id];
+                        return (
+                          <div key={x.id}>
+                            <button role="switch" aria-checked={on} onClick={() => setText(x, !on)} disabled={busy}
+                              className={`w-full rounded-lg border px-2.5 py-2 flex items-center gap-2.5 text-left ${on ? 'border-white/15 bg-white/5' : 'border-white/5 bg-transparent'}`}>
+                              <span className={`relative w-8 h-[18px] rounded-full flex-shrink-0 transition-colors ${on ? 'bg-emerald-500' : 'bg-white/15'}`}>
+                                <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`} />
+                              </span>
+                              <span className={`flex-1 min-w-0 text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{x.sample(ep, n)}</span>
+                            </button>
+                            {x.keep && !on && <p className="text-[10px] text-amber-300/90 mt-1 leading-snug">Recommended: keep this on. It protects your channel on a finance topic.</p>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-3">
+                    {changed && <button onClick={resetTexts} disabled={busy} className="text-[11px] text-white/50 underline flex items-center gap-1"><RotateCcw className="w-3 h-3" /> Back to recommended</button>}
+                    {video && <p className="text-[10px] text-amber-300/80 leading-snug flex-1">Your saved video still has the old texts. Tap Make the video again to use these.</p>}
+                  </div>
+                </div>
+              )}
             </div>
 
             <button onClick={make} disabled={busy} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
