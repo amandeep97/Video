@@ -10,7 +10,7 @@ import { recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
 import { PostVideo } from '../components/PostVideo.jsx';
 
-const MARKET_ICON = { India: '🇮🇳', US: '🇺🇸', Crypto: '🪙', Forex: '💱', Gold: '✨' };
+const MARKET_ICON = { India: '🇮🇳', US: '🇺🇸', Crypto: '🪙', Forex: '💱', Gold: '✨', Oil: '🛢️', Japan: '🇯🇵' };
 
 function AnswerChip({ up }) {
   return (
@@ -169,7 +169,7 @@ export default function ChartGame() {
       <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
         <div className="rounded-2xl border border-amber-500/25 bg-gradient-to-br from-amber-500/10 to-orange-500/5 p-4 space-y-1.5">
           <p className="text-sm font-bold text-white">A real chart plays with the name hidden. It freezes, viewers guess UP or DOWN in the comments, then the real result, the name and a lesson appear.</p>
-          <p className="text-xs text-white/50 leading-snug">Real prices from NSE, Nasdaq, NYSE, Binance and OANDA. Music is made in the app, so there are no copyright problems. Titles never give away the name. Answers are mixed, so viewers can't guess the pattern.</p>
+          <p className="text-xs text-white/50 leading-snug">Real prices from NSE, Nasdaq, NYSE, Binance, Coinbase and OANDA, plus index and oil prices via TradingView. Music is made in the app, so there are no copyright problems. Titles never give away the name. Answers are mixed, so viewers can't guess the pattern.</p>
         </div>
 
         {loadErr && <p className="text-xs text-amber-300 flex gap-1.5"><AlertCircle className="w-4 h-4 flex-shrink-0" />{loadErr}</p>}

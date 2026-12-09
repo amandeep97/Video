@@ -81,9 +81,9 @@ export function getModel(ep) {
       cam[2 * f] = lo; cam[2 * f + 1] = hi;
     } }
 
-  // horizontal camera: keep at least ~28% of the width for the hidden future,
-  // then settle so the last bar ends at the right edge
-  const XS = Fz + 1 + Math.max(R, Math.ceil((Fz + 1) * 0.28 / 0.72));
+  // horizontal camera: keep at least ~28% (and at most 60%) of the width for the
+  // hidden future, then settle so the last bar ends at the right edge
+  const XS = Fz + 1 + Math.min(Math.max(R, Math.ceil((Fz + 1) * 0.28 / 0.72)), Math.ceil((Fz + 1) * 0.6 / 0.4));
 
   // running extreme of the reveal (lowest low for DOWN, highest high for UP)
   const ext = new Array(N + 1).fill(null);
@@ -360,12 +360,20 @@ function drawFrame(ctx, t, m, gameNo, glow) {
   }
 
   // time labels (only under bars that are showing; they step aside for the NOW pill)
+  // a label that has to sit left of its line at the right edge is skipped if it would hit the one before
   const nowX = futX0;
+  ctx.save(); ctx.font = F(700, 26);
+  let lastR = -Infinity;
   for (const [i, label] of ep.ticks) if (i < n) {
-    const x = xOf(i), right = x + 76 > PANEL.x + PANEL.w - 14;
+    const x = xOf(i), w = ctx.measureText(label).width, right = x + 76 > PANEL.x + PANEL.w - 14;
+    const x0 = right ? x - 6 - w : x + 6;
     const near = x > nowX - 134 && x < nowX + 58 ? 1 - nowA : 1;
-    if (near > 0.01) text(ctx, label, right ? x - 6 : x + 6, PANEL.y + PANEL.h - 20, F(700, 26), COL.muted, right ? 'right' : 'left', near);
+    if (near > 0.01 && x0 > lastR + 12) {
+      text(ctx, label, right ? x - 6 : x + 6, PANEL.y + PANEL.h - 20, F(700, 26), COL.muted, right ? 'right' : 'left', near);
+      lastR = x0 + w;
+    }
   }
+  ctx.restore();
   if (futA > 0 && futW > 90) text(ctx, ep.future, (futX0 + futX1) / 2, PANEL.y + PANEL.h - 20, F(800, 26), COL.amber, 'center', futA * (futW < 200 ? 1 - nowA : 1));
   ctx.restore(); // chart clip
 
@@ -375,10 +383,11 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     ctx.save(); ctx.globalAlpha = ctaA;
     rr(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 30); ctx.fillStyle = 'rgba(3,5,10,0.82)'; ctx.fill();
     const s = 0.85 + 0.15 * outBack((t - T.cta) / 0.4);
-    ctx.translate(MID, 860); ctx.scale(s, s); ctx.translate(-MID, -860);
-    text(ctx, 'Did you guess right?', MID, 770, F(900, 66), COL.white, 'center', 1, '0px', 860);
-    text(ctx, 'Comment ✅ or ❌', MID, 880, F(900, 76), COL.white, 'center', 1, '0px', 860);
-    text(ctx, 'New chart every day 🔔', MID, 975, F(700, 46), COL.amber, 'center', 1, '0px', 860);
+    ctx.translate(MID, 880); ctx.scale(s, s); ctx.translate(-MID, -880);
+    text(ctx, 'Did you guess right?', MID, 740, F(900, 66), COL.white, 'center', 1, '0px', 860);
+    text(ctx, 'Comment ✅ or ❌', MID, 850, F(900, 76), COL.white, 'center', 1, '0px', 860);
+    text(ctx, '📤 Send this to a friend who trades', MID, 958, F(800, 46), COL.blue, 'center', 1, '0px', 860);
+    text(ctx, 'New chart every day 🔔', MID, 1040, F(700, 42), COL.amber, 'center', 1, '0px', 860);
     ctx.restore();
   }
 
@@ -413,7 +422,7 @@ function drawFrame(ctx, t, m, gameNo, glow) {
     text(ctx, c.label, MID, CAP.y + 92, F(700, 46), COL.white, 'center', a3 * 0.9, '0px', 860);
     ctx.save(); ctx.globalAlpha = a3;
     if (c.kind === 'pips') {
-      const pips = xi !== null ? (m.extVal(xi) - ref) * 1e4 : 0;
+      const pips = xi !== null ? (m.extVal(xi) - ref) / (c.pip || 1e-4) : 0;
       rich(ctx, [{ text: `${pips < 0 ? '−' : '+'}${Math.round(Math.abs(pips)).toLocaleString('en-US')} pips`, font: F(900, 84), color: ansCol, glow: `rgba(${ansRGB},0.6)`, blur: 20 },
         { text: t >= T.name ? ' 😱' : '', font: F(900, 70), color: COL.white }], MID, CAP.y + 196, 860);
     } else {
