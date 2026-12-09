@@ -9,7 +9,7 @@ import {
   GROUPS, groupInfo, groupOf, instrumentsIn, formatsFor, instrumentFor, computeLevels, cprType, parseCandle, parsePastedCandle, parseNum,
   defaultDates, suggestFormat, nextSession, weekStart, addDays, dayLabel, weekLabel, entryId, saveEntry, getHistory, historyFor, levelsMadeFor,
   previousClose, typicalRangePct, checkLevels, trackStats, fmtPrice, deleteEntry, maxJump, istTimeOf,
-  fetchCryptoCandle, binanceSymbol,
+  fetchCryptoCandle, cryptoSymbol,
 } from '../services/levels.js';
 import { buildAnalysis, freshHooks, scoreLines, DISCLAIMERS } from '../services/marketScript.js';
 import { buildScene, drawMarketFrame, drawMarketCard } from '../services/marketCard.js';
@@ -155,8 +155,9 @@ export default function Market() {
   const invalidate = () => { setMade(null); setVideo(null); setPhase('idle'); setHooks(null); };
   const setField = (k, v) => { setFields(f => ({ ...f, [k]: v })); setFetchNote(''); invalidate(); };
 
-  // Crypto: pull the real candle (and the one before, for the % change) from Binance.
-  const fillFromBinance = async () => {
+  // Crypto: pull the real candle (and the one before, for the % change) from Coinbase,
+  // or Crypto.com if Coinbase doesn't answer. Never Binance.
+  const fillCryptoCandle = async () => {
     setErr(''); setFetchNote('');
     if (instId === 'CUSTOM' && !customName.trim()) { setErr(CUSTOM_ERR.CRYPTO); return; }
     const key = candleKey;
@@ -170,15 +171,17 @@ export default function Market() {
         ? "That week's candle hasn't closed yet. Weekly crypto candles close Monday 5:30 AM IST, so pick an earlier week."
         : `The ${when} candle hasn't closed yet. Daily crypto candles close at 5:30 AM IST, so pick an earlier day.`);
     } else if (r.error === 'symbol') {
-      setErr(`Binance has no ${r.symbol || 'such'} pair. Check the coin name, or type the numbers from TradingView.`);
+      setErr(`Coinbase and Crypto.com don't list ${r.symbol || 'that coin'}. Check the coin name, or type the numbers from TradingView.`);
     } else if (r.error === 'missing') {
-      setErr(`Binance has no ${r.symbol} candle for ${when}. The coin may not have been listed yet.`);
+      setErr(`There's no ${r.symbol} candle for ${when}. The coin may not have been listed yet.`);
     } else if (r.error) {
-      setErr("Couldn't reach Binance from this phone right now. Type the four numbers from TradingView instead.");
+      setErr("Couldn't reach Coinbase or Crypto.com from this phone right now. Type the four numbers from TradingView instead.");
     } else {
       setFields(f => ({ ...f, ...r.candle, prev: r.prev || f.prev || '' }));
       invalidate();
-      setFetchNote(`✓ Real ${r.symbol} ${tf === 'W' ? 'weekly' : 'daily'} candle for ${when}, straight from Binance (the same numbers TradingView shows). Now tap Make the analysis.`);
+      setFetchNote(r.source === 'Coinbase'
+        ? `✓ Real ${r.symbol} ${tf === 'W' ? 'weekly' : 'daily'} candle for ${when}, straight from Coinbase (the same numbers TradingView shows for COINBASE:${r.symbol.replace('/', '')}). Now tap Make the analysis.`
+        : `✓ Real ${r.symbol} ${tf === 'W' ? 'weekly' : 'daily'} candle for ${when} from ${r.source} (Coinbase didn't answer, so it can differ from Coinbase by a little). Now tap Make the analysis.`);
     }
   };
   const pickFormat = id => {
@@ -213,7 +216,7 @@ export default function Market() {
   const compute = (opts = {}) => {
     if (['o', 'h', 'l', 'c'].every(k => !String(fields[k] ?? '').trim())) {
       return { error: group === 'CRYPTO'
-        ? 'The four boxes are empty: the grey numbers are only examples. Tap the Binance button above the boxes, or type the numbers from TradingView.'
+        ? 'The four boxes are empty: the grey numbers are only examples. Tap the Fill button above the boxes, or type the numbers from TradingView.'
         : 'The four boxes are empty: the grey numbers are only examples. Type the real candle from TradingView, or paste all four numbers into one box.' };
     }
     const parsed = parseCandle(fields);
@@ -384,7 +387,7 @@ export default function Market() {
 
   const dateLabelFor = s => (tf === 'W' ? `wk ${weekLabel(s, group)}` : dayLabel(s));
   const busy = phase === 'recording';
-  const binSym = group === 'CRYPTO' && (instId !== 'CUSTOM' || customName.trim()) ? binanceSymbol(inst) : null;
+  const coinSym = group === 'CRYPTO' && (instId !== 'CUSTOM' || customName.trim()) ? cryptoSymbol(inst) : null;
   const ex = inst.ex ? inst.ex.map(String) : NIFTY_EX;
   const candleHelp = group === 'US'
     ? (instId === 'CUSTOM'
@@ -393,7 +396,7 @@ export default function Market() {
     : group === 'FX'
       ? `Forex days end at 5 PM New York (${istTimeOf('America/New_York', 17 * 60)} IST). OANDA is the standard feed on TradingView; other brokers' candles can differ by a few pips.`
       : group === 'CRYPTO'
-        ? 'Crypto days end at 00:00 UTC (5:30 AM IST). Use the Binance spot chart (e.g. BTCUSDT) so viewers can check the same levels.'
+        ? 'Crypto days end at 00:00 UTC (5:30 AM IST). Use the Coinbase chart (e.g. COINBASE:BTCUSD) so viewers can check the same levels.'
         : null;
 
   return (
@@ -495,10 +498,10 @@ export default function Market() {
           </div>
           {group === 'CRYPTO' && (
             <div className="space-y-1">
-              <button onClick={fillFromBinance} disabled={fetching || busy}
+              <button onClick={fillCryptoCandle} disabled={fetching || busy}
                 className="w-full py-2.5 rounded-xl text-xs font-bold border border-amber-400/40 bg-amber-400/10 text-amber-200 flex items-center justify-center gap-1.5">
                 {fetching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <DownloadCloud className="w-3.5 h-3.5" />}
-                Fill the real {tf === 'W' ? 'weekly' : 'daily'} candle from Binance{binSym ? ` (${binSym})` : ''}
+                Fill the real {tf === 'W' ? 'weekly' : 'daily'} candle from Coinbase{coinSym ? ` (${coinSym})` : ''}
               </button>
               {fetchNote && <p className="text-[11px] text-emerald-300/90 leading-snug">{fetchNote}</p>}
             </div>

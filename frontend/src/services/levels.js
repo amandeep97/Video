@@ -33,9 +33,9 @@ export const INSTRUMENTS = [
   { id: 'USDJPY', group: 'FX', name: 'USD/JPY', title: 'USDJPY',        short: 'USD/JPY', tv: 'OANDA:USDJPY', tags: ['#usdjpy'],                        dp: 2, unit: 'pips', pip: 0.01,   ex: [160.843, 161.168, 160.374, 160.726] },
   { id: 'XAUUSD', group: 'FX', name: 'GOLD',    title: 'Gold (XAUUSD)', short: 'Gold',    tv: 'OANDA:XAUUSD', tags: ['#gold', '#xauusd', '#goldprice'], dp: 1, unit: '$',                 ex: [3732.2, 3796.83, 3630.72, 3794.59] },
 
-  { id: 'BTC', group: 'CRYPTO', name: 'BITCOIN',  title: 'Bitcoin (BTC)',  short: 'BTC', tv: 'BINANCE:BTCUSDT', tags: ['#bitcoin', '#btc'],   dp: 0, unit: '$', ex: [45500, 45937.5, 40832.87, 43078.71] },
-  { id: 'ETH', group: 'CRYPTO', name: 'ETHEREUM', title: 'Ethereum (ETH)', short: 'ETH', tv: 'BINANCE:ETHUSDT', tags: ['#ethereum', '#eth'], unit: '$', ex: [1329.78, 1407.01, 1327.04, 1385.48] },
-  { id: 'SOL', group: 'CRYPTO', name: 'SOLANA',   title: 'Solana (SOL)',   short: 'SOL', tv: 'BINANCE:SOLUSDT', tags: ['#solana', '#sol'],     dp: 2, unit: '$', ex: [56.62, 59.8, 56.49, 58.73] },
+  { id: 'BTC', group: 'CRYPTO', name: 'BITCOIN',  title: 'Bitcoin (BTC)',  short: 'BTC', tv: 'COINBASE:BTCUSD', tags: ['#bitcoin', '#btc'],   dp: 0, unit: '$', ex: [45500, 45937.5, 40832.87, 43078.71] },
+  { id: 'ETH', group: 'CRYPTO', name: 'ETHEREUM', title: 'Ethereum (ETH)', short: 'ETH', tv: 'COINBASE:ETHUSD', tags: ['#ethereum', '#eth'], unit: '$', ex: [1329.78, 1407.01, 1327.04, 1385.48] },
+  { id: 'SOL', group: 'CRYPTO', name: 'SOLANA',   title: 'Solana (SOL)',   short: 'SOL', tv: 'COINBASE:SOLUSD', tags: ['#solana', '#sol'],     dp: 2, unit: '$', ex: [56.62, 59.8, 56.49, 58.73] },
 
   { id: 'CUSTOM', group: null, name: '', short: '', tv: '', tags: [] },
 ];
@@ -410,17 +410,22 @@ export function weekLabel(mon, group = 'IN') {
 export const yearOf = s => toDate(s).getUTCFullYear();
 
 // ── real crypto candles, one tap ─────────────────────────────────────────────
-// Binance's free public market data: the same candles TradingView shows for
-// BINANCE:BTCUSDT (daily = 00:00 UTC, weekly = Monday 00:00 UTC). No key, no
-// account, and only the symbol and date are sent.
-const BINANCE_HOSTS = ['https://data-api.binance.vision', 'https://api.binance.com'];
+// Free public prices from Coinbase: the same candles TradingView shows for
+// COINBASE:BTCUSD (a day starts at 00:00 UTC, a week on Monday). If Coinbase
+// doesn't answer or doesn't list the coin, Crypto.com is tried. Never Binance.
+// No key, no account, and only the coin and the dates are sent.
+const COIN_NAMES = { BITCOIN: 'BTC', ETHEREUM: 'ETH', ETHER: 'ETH', SOLANA: 'SOL', RIPPLE: 'XRP', DOGECOIN: 'DOGE', CARDANO: 'ADA', LITECOIN: 'LTC', POLKADOT: 'DOT', CHAINLINK: 'LINK', AVALANCHE: 'AVAX' };
 
-export function binanceSymbol(inst) {
-  if (inst?.tv?.startsWith('BINANCE:')) return inst.tv.slice(8);
-  const s = String(inst?.name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (!s) return null;
-  return s.length > 4 && /(USDT|USDC|FDUSD|BTC|ETH)$/.test(s) ? s : `${s}USDT`;
+// BTC preset → "BTC"; typed "xrp", "XRP/USDT" or "Dogecoin" → "XRP", "XRP", "DOGE"
+export function coinOf(inst) {
+  const m = /^[A-Z]+:([A-Z0-9]+?)(USDT|USDC|USD)$/.exec(inst?.tv || '');
+  if (m) return m[1];
+  let s = String(inst?.name || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (s.length > 4) s = s.replace(/(USDT|USDC|USD)$/, '');
+  return COIN_NAMES[s] || s || null;
 }
+
+export const cryptoSymbol = inst => { const c = coinOf(inst); return c ? `${c}/USD` : null; };
 
 // "45937.50000000" → "45937.5"
 const cleanNum = v => {
@@ -428,43 +433,74 @@ const cleanNum = v => {
   return t.includes('.') ? t.replace(/0+$/, '').replace(/\.$/, '') : t;
 };
 
-export async function fetchCryptoCandle(inst, tf, candleDate, { now = Date.now(), timeoutMs = 8000 } = {}) {
-  const symbol = binanceSymbol(inst);
-  if (!symbol) return { error: 'symbol', symbol: '' };
+async function getJSON(url, timeoutMs) {
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+  try {
+    const r = await fetch(url, ctrl ? { signal: ctrl.signal } : {});
+    return { status: r.status, ok: r.ok, j: await r.json().catch(() => null) };
+  } catch {
+    return { status: 0, ok: false, j: null }; // blocked, offline or timed out
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+const msOf = t => (Number(t) < 1e12 ? Number(t) * 1000 : Number(t));
+
+// Each source gives daily candles [{ t (ms), o, h, l, c }] for days from..to,
+// 'symbol' when it doesn't list the coin, or null when it couldn't be reached.
+export const CRYPTO_SOURCES = [
+  {
+    name: 'Coinbase',
+    async days(coin, from, to, timeoutMs) {
+      const iso = ms => new Date(ms).toISOString();
+      const r = await getJSON(`https://api.exchange.coinbase.com/products/${coin}-USD/candles?granularity=86400&start=${iso(from)}&end=${iso(to)}`, timeoutMs);
+      if (r.status === 404) return 'symbol';
+      if (!r.ok || !Array.isArray(r.j)) return null;
+      return r.j.map(k => ({ t: msOf(k[0]), l: k[1], h: k[2], o: k[3], c: k[4] })); // [time, low, high, open, close, volume]
+    },
+  },
+  {
+    name: 'Crypto.com',
+    async days(coin, from, to, timeoutMs) {
+      const r = await getJSON(`https://api.crypto.com/exchange/v1/public/get-candlestick?instrument_name=${coin}_USD&timeframe=1D&count=300`, timeoutMs);
+      const data = r.j?.result?.data;
+      if (Array.isArray(data)) return data.map(k => ({ t: msOf(k.t), o: k.o, h: k.h, l: k.l, c: k.c }));
+      return r.status === 400 || (r.j && r.j.code) ? 'symbol' : null;
+    },
+  },
+];
+
+export async function fetchCryptoCandle(inst, tf, candleDate, { now = Date.now(), timeoutMs = 8000, sources = CRYPTO_SOURCES } = {}) {
+  const coin = coinOf(inst);
+  if (!coin) return { error: 'symbol', symbol: '' };
+  const symbol = `${coin}/USD`;
   const step = (tf === 'W' ? 7 : 1) * DAY;
   const start = Date.parse(`${candleDate}T00:00:00Z`);
   if (!Number.isFinite(start)) return { error: 'missing', symbol };
-  if (start + step > now) return { error: 'open', symbol }; // today's (or a future) candle hasn't closed yet
-  const qs = `symbol=${encodeURIComponent(symbol)}&interval=${tf === 'W' ? '1w' : '1d'}&startTime=${start - step}&limit=2`;
-  for (const host of BINANCE_HOSTS) {
-    let rows;
-    try {
-      const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
-      let r;
-      try { r = await fetch(`${host}/api/v3/klines?${qs}`, ctrl ? { signal: ctrl.signal } : {}); } finally { if (timer) clearTimeout(timer); }
-      if (r.status === 400) {
-        const j = await r.json().catch(() => ({}));
-        if (/symbol/i.test(j?.msg || '')) return { error: 'symbol', symbol };
-        continue;
-      }
-      if (!r.ok) continue;
-      rows = await r.json();
-    } catch {
-      continue; // blocked, offline or timed out: try the other host
-    }
-    if (!Array.isArray(rows)) continue;
-    const bar = rows.find(k => Number(k[0]) === start);
-    if (!bar) return { error: 'missing', symbol };
-    if (Number(bar[6]) >= now) return { error: 'open', symbol };
-    const prev = rows.find(k => Number(k[0]) === start - step);
+  if (start + step > now) return { error: 'open', symbol }; // today's (or this week's) candle hasn't closed yet
+  let unlisted = 0, missing = false;
+  for (const src of sources) {
+    const days = await src.days(coin, start - DAY, start + step, timeoutMs); // a day extra each side, in case the end is exclusive
+    if (days === 'symbol') { unlisted++; continue; }
+    if (!days) continue;
+    if (!days.length) { missing = true; continue; } // listed, but no candles on those days
+    const byT = new Map(days.map(d => [d.t, d]));
+    const span = [];
+    for (let t = start; t < start + step; t += DAY) span.push(byT.get(t));
+    if (span.some(d => !d)) { missing = true; continue; } // not listed yet then: maybe the next source has it
+    // a weekly candle is its seven daily candles, Monday to Sunday
+    const hi = span.reduce((a, d) => (Number(d.h) > Number(a.h) ? d : a));
+    const lo = span.reduce((a, d) => (Number(d.l) < Number(a.l) ? d : a));
+    const prev = byT.get(start - DAY);
     return {
-      symbol,
-      candle: { o: cleanNum(bar[1]), h: cleanNum(bar[2]), l: cleanNum(bar[3]), c: cleanNum(bar[4]) },
-      prev: prev ? cleanNum(prev[4]) : null,
+      symbol, source: src.name,
+      candle: { o: cleanNum(span[0].o), h: cleanNum(hi.h), l: cleanNum(lo.l), c: cleanNum(span.at(-1).c) },
+      prev: prev ? cleanNum(prev.c) : null,
     };
   }
-  return { error: 'network', symbol };
+  return { error: missing ? 'missing' : unlisted === sources.length ? 'symbol' : 'network', symbol };
 }
 
 // ── history: every analysis is saved so the next one can check it ───────────
