@@ -339,7 +339,10 @@ export default function ChartGame() {
                                 <span className={`relative w-8 h-[18px] rounded-full flex-shrink-0 transition-colors ${on ? 'bg-emerald-500' : 'bg-white/15'}`}>
                                   <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`} />
                                 </span>
-                                <span className={`flex-1 min-w-0 text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{shownText(x)}{own && <span className="ml-1 text-[10px] text-amber-300/90 no-underline">(yours)</span>}</span>
+                                <span className="flex-1 min-w-0">
+                                  <span className={`block text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{shownText(x)}{own && <span className="ml-1 text-[10px] text-amber-300/90 no-underline">(yours)</span>}</span>
+                                  {x.where && <span className="block text-[10px] leading-tight text-white/35">{x.where}</span>}
+                                </span>
                               </button>
                               {x.def && (
                                 <button onClick={() => { setEditing(open ? null : x.id); setPeek(x.at); }} disabled={busy} aria-label={`Rewrite: ${shownText(x)}`}
