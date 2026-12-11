@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Video, Key, Flame, Radar, Library as LibraryIcon, Youtube, Instagram, Film, Send,
   ChevronRight, Target, Zap, Rocket, TestTube2, FlaskConical,
-  MapPin, TrendingUp, Scissors, Sparkles, AlertCircle, BarChart3, Check, CandlestickChart, Gamepad2,
+  MapPin, TrendingUp, Scissors, Sparkles, AlertCircle, BarChart3, Check, CandlestickChart, Gamepad2, Clapperboard,
 } from 'lucide-react';
 import ApiKeyModal from '../components/ApiKeyModal.jsx';
 import MoveData from '../components/MoveData.jsx';
@@ -14,6 +14,7 @@ import { getYtKey } from '../services/youtube.js';
 const ALL_TOOLS = [
   { icon: CandlestickChart, label: 'Market Analysis', desc: 'Trading Shorts: India, US, forex, crypto', route: '/market', grad: 'from-emerald-500 to-teal-600' },
   { icon: Gamepad2,     label: 'Chart Game',        desc: 'UP or DOWN? daily Shorts', route: '/game',     grad: 'from-amber-400 to-orange-600' },
+  { icon: Clapperboard, label: 'More Shorts',       desc: 'Race · $1,000 If · Guess', route: '/shorts', grad: 'from-sky-400 to-indigo-600' },
   { icon: Radar,        label: 'AI Producer',       desc: 'What to make today',      route: '/producer',  grad: 'from-orange-500 to-pink-600' },
   { icon: LibraryIcon,  label: 'My Content',        desc: 'Saved kits & videos',     route: '/library',   grad: 'from-violet-500 to-purple-600' },
   { icon: Scissors,     label: 'Video Editor',      desc: 'Edit your videos',        route: '/editor',    grad: 'from-violet-400 to-purple-600' },
@@ -188,6 +189,18 @@ export default function Today() {
             <p className="text-[10px] font-bold uppercase tracking-widest text-amber-300">Chart game</p>
             <p className="text-sm font-bold text-white">Make today's UP or DOWN? Short</p>
             <p className="text-xs text-white/40">A real chart with the name hidden. Viewers guess, then the answer appears. One tap.</p>
+          </div>
+          <ChevronRight className="w-5 h-5 text-white/30" />
+        </button>
+
+        {/* More Shorts: market race, $1,000 if, guess the market */}
+        <button onClick={() => navigate('/shorts')}
+          className="w-full text-left rounded-2xl border border-sky-500/30 bg-gradient-to-br from-sky-500/15 to-indigo-500/5 p-4 flex items-center gap-3">
+          <div className="w-11 h-11 rounded-xl bg-sky-500/20 flex items-center justify-center flex-shrink-0"><Clapperboard className="w-5 h-5 text-sky-300" /></div>
+          <div className="flex-1 min-w-0">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-sky-300">More Shorts</p>
+            <p className="text-sm font-bold text-white">🏁 Market Race · 💰 $1,000 If · 🤔 Guess the Market</p>
+            <p className="text-xs text-white/40">Real long-term prices turned into races, what-ifs and guessing games. One tap.</p>
           </div>
           <ChevronRight className="w-5 h-5 text-white/30" />
         </button>

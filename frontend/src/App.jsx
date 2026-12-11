@@ -16,6 +16,7 @@ import Today from './pages/Today.jsx';
 import Make from './pages/Make.jsx';
 import Market from './pages/Market.jsx';
 import ChartGame from './pages/ChartGame.jsx';
+import Shorts from './pages/Shorts.jsx';
 
 export default function App() {
   return (
@@ -37,6 +38,7 @@ export default function App() {
       <Route path="/library" element={<Library />} />
       <Route path="/market" element={<Market />} />
       <Route path="/game" element={<ChartGame />} />
+      <Route path="/shorts" element={<Shorts />} />
     </Routes>
   );
 }

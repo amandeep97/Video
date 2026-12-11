@@ -776,3 +776,6 @@ function savePosted(list) { try { localStorage.setItem(KEY, JSON.stringify(list)
 export function markPosted(id, n) { return savePosted([...getPosted().filter(p => p.id !== id), { id, n, at: Date.now() }]); }
 export function unmarkPosted(id) { return savePosted(getPosted().filter(p => p.id !== id)); }
 export function nextGameNumber(posted = getPosted()) { return posted.reduce((mx, p) => Math.max(mx, +p.n || 0), 0) + 1; }
+
+// Shared with the other Shorts (Market Race, $1,000 If, Guess the Market).
+export { rr, text, rich, pill, F, COL, setLS, clamp, sm, outCubic, outBack, win, rand, DISCLAIMER };
