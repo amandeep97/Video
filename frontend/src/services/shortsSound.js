@@ -178,3 +178,26 @@ export function guessScore(m, sr) {
   x.add(x.ding(1046.5, 1.0), T.cta, 0.2); x.add(x.ding(1568, 1.2), T.cta + 0.12, 0.2);
   return x.master(T.loop);
 }
+
+// Recovery Clock: a ticking clock while it's below the high, a boom when it's back (or a low hit if it never is).
+export function recoveryScore(m, sr) {
+  const T = m.T, x = makeMixer(T.total, sr), tHit = m.tBack ?? T.end;
+  x.add(x.pad(T.final + 0.5, m.back ? [55, 82.41, 110, 164.81] : [49, 73.42, 98, 146.83]), 0, 0.035);
+  x.add(x.whoosh(0.7), 0.05, 0.25);
+  x.add(x.ding(1046.5, 0.9), 0.7, 0.14);
+  const beat = 0.5;
+  for (let t0 = T.go, j = 0; t0 < T.end - 0.05; t0 += beat, j++) {
+    const p = (t0 - T.go) / (T.end - T.go), under = t0 > m.tPeak && t0 < tHit;
+    x.add(x.kick(), t0, (under ? 0.3 : 0.24) + 0.12 * p);
+    x.add(x.hat(), t0 + beat / 2, 0.04 + 0.04 * p, 0.3);
+    if (under) x.add(x.tick(j % 2 === 0 ? 3200 : 2400), t0 + 0.02, 0.15, j % 2 === 0 ? -0.45 : 0.45);
+  }
+  x.add(x.beep(660), m.tPeak, 0.22);
+  x.add(x.riser(2.0), tHit - 2.0, 0.18);
+  x.add(x.boom(), tHit, 0.85);
+  x.add(x.chord(m.back ? MAJ : MIN, 2.4, 0.9), tHit + 0.05, 0.28);
+  if (m.back) x.add(x.ding(1568, 1.0), tHit + 0.1, 0.16);
+  x.add(x.ding(1568), T.lesson, 0.24);
+  x.add(x.ding(1046.5, 1.0), T.cta, 0.2); x.add(x.ding(1568, 1.2), T.cta + 0.12, 0.2);
+  return x.master(T.loop);
+}

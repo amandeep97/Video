@@ -1,11 +1,11 @@
-// More Shorts: 🏁 Market Race, 💰 $1,000 If and 🤔 Guess the Market, made from real
+// More Shorts: 🏁 Market Race, 💰 $1,000 If, 🤔 Guess the Market and ⏰ Recovery Clock, made from real
 // monthly prices. Same flow as the Chart Game: pick one, preview, make the video, post, tick it off.
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Clapperboard, RotateCcw, Volume2, ChevronRight, ChevronDown, TrendingDown, Type } from 'lucide-react';
 import { loadGameFonts, LW, LH } from '../services/chartGame.js';
 import {
-  createShort, shortBuffer, postFor, getPosted, markPosted, unmarkPosted, nextNumber, totalOf, getModel, money, multText, labM,
+  createShort, shortBuffer, postFor, getPosted, markPosted, unmarkPosted, nextNumber, totalOf, getModel, money, multText, labM, clockText,
   TEXTS, textAt, textDefault, textWords,
 } from '../services/shortsVideo.js';
 import { recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
@@ -19,6 +19,8 @@ const KINDS = [
     what: '$1,000 put into one market at a famous moment. The money counts up (or down) month by month, with the top, the low and a lesson. Wins and losses are mixed.' },
   { id: 'guess', list: 'guess', label: '🤔 Guess the Market', sub: 'A, B, C or D?', file: 'guess-the-market',
     what: 'A real long-term chart with the name and prices hidden, four choices, 3-2-1, then the answer and a fact. Viewers comment their letter.' },
+  { id: 'recovery', list: 'recovery', label: '⏰ Recovery Clock', sub: 'How long to get back?', file: 'recovery-clock',
+    what: 'A market falls from its old high and a clock counts until the price is back above it (or shows it is still not back). Viewers guess how long. Fast and slow ones are mixed.' },
 ];
 const TAB_KEY = 'sh_tab';
 // texts on screen: on/off per format (sh_texts_race…), your words per format (sh_words_race…) or per video (sh_words_video)
@@ -32,6 +34,7 @@ const savedTab = () => { try { const v = localStorage.getItem(TAB_KEY); return K
 function rowText(kind, ep, data) {
   const m = getModel(kind, ep, data);
   if (kind === 'race') return [ep.title, `${ep.span} · 🏆 ${m.A[m.winner].name} ${multText(m.finals[m.winner])}`];
+  if (kind === 'recovery') return [`${m.a.name} · ${labM(ep.peak)} high · −${-ep.dd}%`, m.back ? `Back in ${clockText(m.mo)}` : `Still not back after ${clockText(m.mo)}`];
   if (kind === 'thousand') return [`$1,000 in ${m.a.name} · ${ep.when}`, `→ ${money(m.fin)} (${multText(m.fin)})`];
   return [`${labM(ep.start)} → ${labM(ep.end)} · ${ep.options.length} choices`, `Answer: ${'ABCD'[ep.answer]}. ${m.a.name}`];
 }
@@ -249,18 +252,18 @@ export default function Shorts() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-lg font-black text-white leading-tight">More Shorts</p>
-            <p className="text-[11px] text-white/40 leading-tight">Market Race · $1,000 If · Guess the Market</p>
+            <p className="text-[11px] text-white/40 leading-tight">Market Race · $1,000 If · Guess · Recovery Clock</p>
           </div>
         </div>
       </nav>
 
       <div className="max-w-2xl mx-auto px-4 py-5 space-y-4">
         <div className="rounded-2xl border border-sky-500/25 bg-gradient-to-br from-sky-500/10 to-indigo-500/5 p-4 space-y-1.5">
-          <p className="text-sm font-bold text-white">Three more kinds of video, made from real prices. Pick one, tap Make the video, then post it.</p>
+          <p className="text-sm font-bold text-white">Four more kinds of video, made from real prices. Pick one, tap Make the video, then post it.</p>
           <p className="text-xs text-white/55 leading-snug">Monthly closing prices of gold, silver, oil, Bitcoin, Ethereum, Solana, the S&amp;P 500, Nasdaq 100, Dow, Nvidia, Tesla and Apple, via TradingView (Bitstamp and Coinbase for crypto). Price only, no dividends. Music is made in the app, so there are no copyright problems.</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-white/10 bg-white/5 p-1.5" role="tablist">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-2xl border border-white/10 bg-white/5 p-1.5" role="tablist">
           {KINDS.map(k => {
             const all = data ? data[k.list].length : 0, d = posted[k.id].filter(p => data?.[k.list].some(e => e.id === p.id)).length;
             return (

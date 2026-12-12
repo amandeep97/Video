@@ -2,10 +2,11 @@
 //   🏁 Market Race   — $1,000 in each market, a line race with a live leaderboard
 //   💰 $1,000 If     — $1,000 in one market from a famous moment, the money counts up or down
 //   🤔 Guess the Market — a chart with no name and no prices, 4 choices, then the answer
+//   ⏰ Recovery Clock — a fall from an old high, and a clock that counts until the price is back
 // Same look, safe area and rules as the Chart Game: frame(t) depends only on t, so the
 // preview and the recording match; the music is synthesised (no copyright).
 import { LW, LH, FPS, rr, text, rich, pill, F, COL, clamp, sm, outCubic, outBack, win, DISCLAIMER } from './chartGame.js';
-import { raceScore, thousandScore, guessScore } from './shortsSound.js';
+import { raceScore, thousandScore, guessScore, recoveryScore } from './shortsSound.js';
 
 const MID = 490;                                   // the content column (clear of the Shorts buttons)
 const PANEL = { x: 36, y: 530, w: 908, h: 640 };
@@ -549,6 +550,167 @@ function drawGuess(ctx, t, m, n0, X) {
   if (fl > 0.005) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, LW, LH); }
 }
 
+
+// ════════════════════════════════════════════════════════════════════════════
+// ⏰ RECOVERY CLOCK
+// ════════════════════════════════════════════════════════════════════════════
+// The high = the highest monthly close so far. Point i of the chart = the close of month from+i.
+const CT = { go: 2.2, end: 13.2, final: 13.2, lesson: 16.2, cta: 18.6, loop: 20.0, total: 20.5 };
+export const price = v => (v >= 1000 ? money(v) : v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
+// 179 months → "14 yrs 11 mo"
+export const clockText = mo => { const y = Math.floor(mo / 12), r = Math.floor(mo % 12); return y ? `${y} yr${y === 1 ? '' : 's'}${r ? ` ${r} mo` : ''}` : `${r} mo`; };
+function recoveryModel(ep, data) {
+  const T = CT, NF = Math.round(T.total * FPS);
+  const a = data.assets[ep.key];
+  const from = months(a.start, addM(ep.peak, -12)) >= 0 ? addM(ep.peak, -12) : a.start;
+  // after it's back: up to 4 more months, but stop before a spike that would squash the chart
+  let to = data.end;
+  if (ep.back) {
+    const ib0 = months(a.start, ep.back), cap = 1.3 * a.c[months(a.start, ep.peak)];
+    let k = 0; while (k < 4 && ib0 + k + 1 < a.c.length && a.c[ib0 + k + 1] <= cap) k++;
+    to = addM(ep.back, k);
+  }
+  const s = a.c.slice(months(a.start, from), months(a.start, to) + 1), n = s.length;
+  const ip = months(from, ep.peak), ib = ep.back ? months(from, ep.back) : null, it = months(from, ep.trough);
+  const high = s[ip];
+  const uAt = t => (n - 1) * clamp((t - T.go) / (T.end - T.go), 0, 1);
+  const tAt = i => T.go + (T.end - T.go) * i / (n - 1);
+  // the lowest close since the high, at each point (for "biggest fall so far")
+  const rm = s.map((_, i) => (i < ip ? high : Math.min(...s.slice(ip, i + 1))));
+  let mx = 0; for (const v of s) mx = Math.max(mx, v);
+  return {
+    kind: 'recovery', ep, T, NF, a, s, n, from, end: data.end, ip, ib, it, high, low: s[it], uAt, rm, back: ib != null, mo: ep.months,
+    tPeak: tAt(ip), tBack: ib != null ? tAt(ib) : null, tRes: ib != null ? Math.max(T.final, tAt(ib) + 1.4) : T.final, sc: yScale(0, mx * 1.12, false), yt: yearTicks(from, n),
+  };
+}
+
+function drawRecovery(ctx, t, m, n0, X) {
+  const { ep, T, a, s, n, ip, ib, high } = m;
+  const u = m.uAt(t), v = interp(s, u);
+  const backNow = m.tBack != null && t >= m.tBack;
+  const tHit = m.tBack ?? T.final, done = t >= tHit;          // the moment the clock stops (or the video ends with it still running)
+  const el = clamp(u - ip, 0, (ib ?? n - 1) - ip);           // months since the high
+  const ccol = u <= ip ? COL.white : backNow ? COL.green : COL.red, crgb = backNow ? '34,197,94' : '239,68,68';
+  background(ctx, u <= ip ? hexRGB(a.color) : crgb, u <= ip ? 0.08 : 0.07 + 0.05 * clamp((ip - u) / -24, 0, 1));
+  const punch = done ? 0.03 * Math.exp(-(t - tHit) / 0.14) : 0;
+  ctx.save(); if (punch > 0.0005) { ctx.translate(MID, 860); ctx.scale(1 + punch, 1 + punch); ctx.translate(-MID, -860); }
+
+  if (X.on('badge')) badge(ctx, X.say('badge'));
+  // ── top: the question → the clock ──
+  const goA = sm((t - T.go) / 0.35);
+  if (goA < 1) {
+    ctx.save(); ctx.globalAlpha *= 1 - goA;
+    if (X.on('hook1')) text(ctx, X.say('hook1'), MID, 262, F(800, 52), COL.white, 'center', 1, '0px', 900);
+    if (X.on('hook2')) rich(ctx, [{ text: X.say('hook2'), font: F(900, 80), color: COL.white, glow: `rgba(${hexRGB(a.color)},0.55)`, blur: 26 }], MID, 368, 900);
+    if (X.on('hook3')) text(ctx, X.say('hook3'), MID, 452, F(700, 46), COL.amber, 'center', 1, '0px', 900);
+    ctx.restore();
+  }
+  if (goA > 0) {
+    ctx.save(); ctx.globalAlpha *= goA;
+    if (X.on('topLine')) text(ctx, X.say('topLine'), MID, 248, F(800, 44), COL.muted, 'center', 1, '0px', 900);
+    if (X.on('clock')) {
+      const pop = done ? 1.12 - 0.12 * outBack((t - tHit) / 0.45) : 1, yy = Math.floor(el / 12), mm = Math.floor(el % 12);
+      const glow = u > ip ? `rgba(${crgb},0.6)` : undefined;
+      ctx.save(); ctx.translate(MID, 395); ctx.scale(pop, pop); ctx.translate(-MID, -395);
+      rich(ctx, [{ text: String(yy), font: F(900, 150), color: ccol, glow, blur: 28 }, { text: yy === 1 ? ' yr  ' : ' yrs  ', font: F(800, 62), color: ccol },
+        { text: String(mm), font: F(900, 150), color: ccol, glow, blur: 28 }, { text: ' mo', font: F(800, 62), color: ccol }], MID, 395, 900);
+      ctx.restore();
+    }
+    if (!done) {
+      if (X.on('date')) {
+        const off = v / high - 1, tail = u > ip + 0.5 ? `  ·  ${off < 0 ? `−${Math.round(-off * 100)}%` : `+${Math.round(off * 100)}%`} vs the high` : '';
+        text(ctx, `📅 ${labM(addM(m.from, Math.round(u)))}${tail}`, MID, 476, F(800, 46), COL.white, 'center', 0.9, '0px', 900);
+      }
+    } else if (X.on('result')) text(ctx, X.say('result'), MID, 480, F(900, 52), m.back ? COL.green : COL.red, 'center', sm((t - tHit - 0.2) / 0.3), '0px', 900);
+    ctx.restore();
+  }
+
+  // ── chart ──
+  panel(ctx);
+  if (X.on('panelLabel')) text(ctx, X.say('panelLabel'), PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 640);
+  const X0 = PANEL.x + 100, X1 = PANEL.x + PANEL.w - 30;
+  const Xi = i => X0 + (X1 - X0) * i / (n - 1), sc = m.sc;
+  ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
+  grid(ctx, sc, X.on('prices') ? (w => (w >= 1e4 ? kmoney(w) : Number.isInteger(w) ? money(w) : `$${+w.toFixed(2)}`)) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
+  yearLabels(ctx, m.yt, Xi, u, X.on('years') ? 1 : 0);
+  const yH = sc.y(high);
+  // under water: red between the line and the old high, from the high until it's back
+  if (u > ip) {
+    const k1 = Math.min(u, ib ?? Infinity), kf = Math.floor(k1);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, yH, LW, LH); ctx.clip();
+    ctx.beginPath(); ctx.moveTo(Xi(ip), yH);
+    for (let i = ip; i <= kf; i++) ctx.lineTo(Xi(i), sc.y(s[i]));
+    if (k1 > kf) ctx.lineTo(Xi(k1), sc.y(interp(s, k1)));
+    ctx.lineTo(Xi(k1), yH); ctx.closePath();
+    const g = ctx.createLinearGradient(0, yH, 0, PLOT.bottom); g.addColorStop(0, 'rgba(239,68,68,0.10)'); g.addColorStop(1, 'rgba(239,68,68,0.34)');
+    ctx.fillStyle = g; ctx.fill(); ctx.restore();
+  }
+  const hA = sm((u - ip) / 2);
+  if (hA > 0) {
+    // the label makes room for the green "Back" tag once it's back
+    ctx.save(); ctx.globalAlpha *= hA; dashed(ctx, yH, Xi(ip), X1, 'rgba(251,191,36,0.95)', '');
+    if (X.on('highLine')) text(ctx, X.say('highLine'), X1, yH - 10, F(800, 24), 'rgba(251,191,36,0.95)', 'right', 0.9 * (ib != null ? 1 - sm((u - ib + 0.5) / 1.5) : 1), '0px', 560);
+    ctx.restore();
+  }
+  drawLine(ctx, s, u, Xi, sc.y, '#F8FAFC', 5);
+  const mark = (i, label, c, above, from, at) => {
+    const a2 = (at != null ? sm((t - at) / 0.4) : sm((u - from) / 2)) * (1 - sm((t - T.cta) / 0.25));
+    if (a2 <= 0 || !X.on('marks')) return;
+    const x = Xi(i), y = sc.y(s[i]);
+    ctx.save(); ctx.globalAlpha *= a2; ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
+    ctx.font = F(800, 26); const w = ctx.measureText(label).width + 24;
+    const px = clamp(x - w / 2, PANEL.x + 12, PANEL.x + PANEL.w - 12 - w), py = above ? Math.max(PLOT.top - 8, y - 62) : Math.min(PLOT.bottom - 32, y + 20);
+    pill(ctx, px, py, w, 42, 'rgba(3,5,10,0.8)', c); text(ctx, label, px + w / 2, py + 30, F(800, 26), c);
+    ctx.restore();
+  };
+  mark(ip, `Top ${price(high)} · ${labM(ep.peak)}`, COL.amber, true, ip + 0.5);
+  mark(m.it, `Low ${price(m.low)} · ${labM(ep.trough)}`, COL.red, false, m.it + 1);
+  if (ib != null) mark(ib, `Back · ${labM(ep.back)}`, COL.green, true, ib, m.tBack);
+  tipDot(ctx, Xi(u), sc.y(v), u <= ip ? a.color : backNow ? COL.green : COL.red, t);
+  ctx.restore();
+  // the moment it's back
+  if (m.tBack != null && X.on('backFlash') && t >= m.tBack && t < m.tBack + 1.4) {
+    const fa = win(t, m.tBack, m.tBack + 1.4, 0.15), z = 0.8 + 0.2 * outBack((t - m.tBack) / 0.25);
+    ctx.save(); ctx.globalAlpha *= fa; ctx.translate(MID, CAP.y); ctx.scale(z, z);
+    ctx.font = F(900, 32); const w = Math.min(820, ctx.measureText(X.say('backFlash')).width + 60);
+    pill(ctx, -w / 2, -30, w, 60, 'rgba(34,197,94,0.95)'); text(ctx, X.say('backFlash'), 0, 12, F(900, 32), '#052E16', 'center', 1, '2px', w - 30);
+    ctx.restore();
+  }
+
+  // ── bottom box: the fall so far → the result → the lesson ──
+  const lessonA = sm((t - T.lesson) / 0.3);
+  capBox(ctx, 1, lessonA);
+  const runA = win(t, -1, m.tRes, 0.25);
+  if (runA > 0) {
+    if (t < T.go && X.on('guessAsk')) {
+      const [g1 = '', g2 = ''] = X.say('guessAsk').split('\n');
+      text(ctx, g1, MID, CAP.y + (g2 ? 130 : 170), F(800, 58), COL.white, 'center', runA * (1 - goA), '0px', 860);
+      if (g2) text(ctx, g2, MID, CAP.y + 210, F(800, 58), COL.amber, 'center', runA * (1 - goA), '0px', 860);
+    }
+    if (goA > 0) {
+      const lo = Math.min(m.rm[Math.min(n - 1, Math.floor(u))], u >= ip ? v : high), fall = lo / high - 1, need = high / lo - 1;
+      if (X.on('fallLabel')) text(ctx, X.say('fallLabel'), MID - 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA, '0px', 420);
+      if (X.on('stats')) text(ctx, fall < -0.005 ? `−${Math.round(-fall * 100)}%` : '0%', MID - 222, CAP.y + 178, F(900, 76), COL.red, 'center', runA * goA, '0px', 400);
+      if (X.on('needLabel')) text(ctx, X.say('needLabel'), MID + 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA, '0px', 420);
+      if (X.on('stats')) text(ctx, need > 0.005 ? `+${Math.round(need * 100).toLocaleString('en-US')}%` : '0%', MID + 222, CAP.y + 178, F(900, 76), COL.amber, 'center', runA * goA, '0px', 400);
+      if (X.on('rule')) text(ctx, X.say('rule'), MID, CAP.y + 268, F(700, 38), COL.white, 'center', runA * goA * 0.85, '0px', 860);
+    }
+  }
+  const resA = win(t, m.tRes, T.lesson, 0.25);
+  if (resA > 0) {
+    const fc = m.back ? COL.green : COL.red;
+    if (X.on('resDates')) text(ctx, X.say('resDates'), MID, CAP.y + 84, F(700, 40), COL.muted, 'center', resA, '0px', 860);
+    if (X.on('resTime')) { ctx.save(); ctx.globalAlpha *= resA; rich(ctx, [{ text: X.say('resTime'), font: F(900, 80), color: fc, glow: m.back ? 'rgba(34,197,94,0.6)' : 'rgba(239,68,68,0.6)', blur: 20 }], MID, CAP.y + 186, 860); ctx.restore(); }
+    if (X.on('resNote')) text(ctx, X.say('resNote'), MID, CAP.y + 266, F(700, 38), COL.amber, 'center', resA * sm((t - m.tRes - 0.5) / 0.3), '0px', 860);
+  }
+  lesson(ctx, t, T.lesson, X, m.back ? COL.green : COL.red);
+  endScreen(ctx, t, T.cta, END_LINES(X));
+  disclaimer(ctx, X);
+  ctx.restore();
+  const fl = done ? 0.4 * Math.exp(-(t - tHit) / 0.12) : 0;
+  if (fl > 0.005) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, LW, LH); }
+}
+
 // ── texts on screen: each one can be switched off, most can be rewritten ────
 // Same idea as the Chart Game. def(m, n) = the words as they come (m = the model, n = video #).
 // edit: 'list' = your words are used on every video of this format, 'video' = only on this one.
@@ -633,6 +795,33 @@ export const TEXTS = {
     { id: 'fact', where: 'bottom box, near the end', at: 14.6, group: 'Bottom box', def: m => m.ep.fact, edit: 'video', lines: 3 },
     ...END('Did you get it right?', 17.4),
   ],
+  recovery: [
+    { id: 'badge', where: 'small label at the very top', at: 1.2, group: 'Top', def: (m, n) => `⏰ RECOVERY CLOCK #${n}`, edit: 'list' },
+    { id: 'hook1', where: 'first line at the start', at: 1.2, group: 'Top', def: m => `${m.a.name} hit a high in ${labM(m.ep.peak)}`, edit: 'video' },
+    { id: 'hook2', where: 'big question at the start', at: 1.2, group: 'Top', def: () => 'How long to get back? ⏰', edit: 'list' },
+    { id: 'hook3', where: 'under the big question', at: 1.2, group: 'Top', def: () => 'Guess in the comments 👇', edit: 'list' },
+    { id: 'topLine', where: 'top line once it starts', at: 8, group: 'Top', def: m => `Time since the ${labM(m.ep.peak)} high`, edit: 'video' },
+    { id: 'clock', where: 'big clock at the top', at: 8, group: 'Top', sample: () => 'The clock: years and months since the high' },
+    { id: 'date', where: 'under the clock', at: 8, group: 'Top', sample: () => '📅 the date and how far below the high' },
+    { id: 'result', where: 'under the clock when it stops', at: m => (m.tBack ?? m.T.final) + 0.8, group: 'Top', def: m => (m.back ? 'to get back to the high ✅' : 'and still not back ⏳'), edit: 'video' },
+    { id: 'panelLabel', where: 'top-left of the chart', at: 8, group: 'Chart', def: m => `${m.a.name.toUpperCase()} · MONTHLY CLOSE · PRICE ONLY`, edit: 'video' },
+    { id: 'highLine', where: 'on the dashed line', at: 8, group: 'Chart', def: m => `Old high ${price(m.high)}`, edit: 'video' },
+    PRICES(8, 'Price labels on the left'),
+    YEARS(8),
+    { id: 'marks', where: 'on the chart', at: m => (m.tBack ?? m.T.final) + 0.6, group: 'Chart', sample: m => `Top, Low${m.back ? ' and Back' : ''} tags (with dates)` },
+    { id: 'backFlash', where: 'flash when it gets back to the high', at: m => (m.tBack ?? 8) + 0.3, group: 'Chart', def: () => '✅ BACK TO THE HIGH', edit: 'list' },
+    { id: 'guessAsk', where: 'bottom box at the start', at: 1.2, group: 'Bottom box', def: () => 'Months? Years? Decades?\nComment your guess 👇', edit: 'list', lines: 2 },
+    { id: 'fallLabel', where: 'bottom box, left', at: 8, group: 'Bottom box', def: () => 'Biggest fall', edit: 'list' },
+    { id: 'needLabel', where: 'bottom box, right', at: 8, group: 'Bottom box', def: () => 'Rise needed to get back', edit: 'list' },
+    { id: 'stats', where: 'bottom box, under those two', at: 8, group: 'Bottom box', sample: () => 'The two numbers (−% fall, +% needed)' },
+    { id: 'rule', where: 'bottom box, last line', at: 8, group: 'Bottom box', def: () => 'A −50% fall needs +100% to get back', edit: 'list' },
+    { id: 'resDates', where: 'bottom box at the end', at: 15.3, group: 'Bottom box', def: m => `${labM(m.ep.peak)} → ${m.back ? labM(m.ep.back) : labM(m.end)}`, edit: 'video' },
+    { id: 'resTime', where: 'bottom box at the end, big', at: 15.3, group: 'Bottom box', def: m => (m.back ? `⏰ ${clockText(m.mo)}` : `⏳ ${clockText(m.mo)}+`), edit: 'video' },
+    { id: 'resNote', where: 'bottom box at the end, small', at: 15.3, group: 'Bottom box', def: m => (m.back ? `It fell ${-m.ep.dd}%, then needed +${m.ep.need.toLocaleString('en-US')}% to get back` : `Still ${m.ep.below}% below the old high`), edit: 'video' },
+    { id: 'lessonTitle', where: 'bottom box, near the end', at: 17.2, group: 'Bottom box', def: () => '💡 LESSON', edit: 'list' },
+    { id: 'lesson', where: 'bottom box, near the end', at: 17.2, group: 'Bottom box', def: m => m.ep.lesson, edit: 'video', lines: 3 },
+    ...END('Would you have waited?', 19.4),
+  ],
 };
 export const textAt = (x, m) => (typeof x.at === 'function' ? x.at(m) : x.at);
 export const textDefault = x => x.on !== false;
@@ -653,6 +842,7 @@ const KINDS = {
   race: { model: raceModel, draw: drawRace, score: raceScore },
   thousand: { model: thousandModel, draw: drawThousand, score: thousandScore },
   guess: { model: guessModel, draw: drawGuess, score: guessScore },
+  recovery: { model: recoveryModel, draw: drawRecovery, score: recoveryScore },
 };
 const models = new Map();
 export function getModel(kind, ep, data) {
@@ -660,7 +850,7 @@ export function getModel(kind, ep, data) {
   if (!models.has(key)) models.set(key, KINDS[kind].model(ep, data));
   return models.get(key);
 }
-export const totalOf = kind => ({ race: RT, thousand: KT, guess: GT })[kind].total;
+export const totalOf = kind => ({ race: RT, thousand: KT, guess: GT, recovery: CT })[kind].total;
 
 // A player for one episode on one canvas (any 9:16 size): draw(t), with a smooth loop back to frame 0.
 // texts: { id: true|false } (missing = recommended); words: { id: 'your words' } (missing = the original words)
@@ -724,6 +914,29 @@ export function postFor(kind, ep, data, n) {
       + `Highest: ${money(m.s[m.ip])} (${dateAt(ep.start, m.ip)}). Lowest: ${money(m.s[m.il])} (${dateAt(ep.start, m.il)}).\n\n`
       + `Would you have held? Comment below 👇\n\n${NOTE}\n\n#investing #trading #${TAG[ep.key]} #whatif #shorts`;
     return { titles, description, pinned: 'Would you have held through the drops? 👇', igCaption: `${titles[0]}\n\n${description}` };
+  }
+  if (kind === 'recovery') {
+    const nm = data.assets[ep.key].name, tag = TAG[ep.key], clk = clockText(m.mo);
+    const titles = [
+      `${nm} fell ${-ep.dd}%. How long to get back? ⏰`,
+      `How long did ${nm} take to recover? ⏰ #${n}`,
+      `The ${nm} recovery clock: ${labM(ep.peak)} high ⏰`,
+    ];
+    const description = `${nm} closed at a high of ${price(ep.high)} in ${labM(ep.peak)}. Then it fell ${-ep.dd}% to ${price(ep.low)} (${labM(ep.trough)}).
+`
+      + (ep.back ? `It closed above the old high again in ${labM(ep.back)}: ${clk} later.
+` : `By ${labM(data.end)} it is still ${ep.below}% below that high: ${clk} and counting.
+`)
+      + `A fall of ${-ep.dd}% needs a rise of +${ep.need.toLocaleString('en-US')}% just to get back.
+
+How long would you have waited? Comment below 👇
+
+${NOTE}
+
+#investing #trading #${tag} #recovery #crash #shorts`;
+    return { titles, description, pinned: 'How long would you have waited? 👇', igCaption: `${titles[0]}
+
+${description}` };
   }
   const titles = [
     'Which market is this? Comment A, B, C or D 🤔',

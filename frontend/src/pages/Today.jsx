@@ -14,7 +14,7 @@ import { getYtKey } from '../services/youtube.js';
 const ALL_TOOLS = [
   { icon: CandlestickChart, label: 'Market Analysis', desc: 'Trading Shorts: India, US, forex, crypto', route: '/market', grad: 'from-emerald-500 to-teal-600' },
   { icon: Gamepad2,     label: 'Chart Game',        desc: 'UP or DOWN? daily Shorts', route: '/game',     grad: 'from-amber-400 to-orange-600' },
-  { icon: Clapperboard, label: 'More Shorts',       desc: 'Race · $1,000 If · Guess', route: '/shorts', grad: 'from-sky-400 to-indigo-600' },
+  { icon: Clapperboard, label: 'More Shorts',       desc: 'Race · $1,000 If · Guess · Recovery', route: '/shorts', grad: 'from-sky-400 to-indigo-600' },
   { icon: Radar,        label: 'AI Producer',       desc: 'What to make today',      route: '/producer',  grad: 'from-orange-500 to-pink-600' },
   { icon: LibraryIcon,  label: 'My Content',        desc: 'Saved kits & videos',     route: '/library',   grad: 'from-violet-500 to-purple-600' },
   { icon: Scissors,     label: 'Video Editor',      desc: 'Edit your videos',        route: '/editor',    grad: 'from-violet-400 to-purple-600' },
@@ -199,8 +199,8 @@ export default function Today() {
           <div className="w-11 h-11 rounded-xl bg-sky-500/20 flex items-center justify-center flex-shrink-0"><Clapperboard className="w-5 h-5 text-sky-300" /></div>
           <div className="flex-1 min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-widest text-sky-300">More Shorts</p>
-            <p className="text-sm font-bold text-white">🏁 Market Race · 💰 $1,000 If · 🤔 Guess the Market</p>
-            <p className="text-xs text-white/40">Real long-term prices turned into races, what-ifs and guessing games. One tap.</p>
+            <p className="text-sm font-bold text-white">🏁 Market Race · 💰 $1,000 If · 🤔 Guess the Market · ⏰ Recovery Clock</p>
+            <p className="text-xs text-white/40">Real long-term prices turned into races, what-ifs, guessing games and recovery clocks. One tap.</p>
           </div>
           <ChevronRight className="w-5 h-5 text-white/30" />
         </button>
