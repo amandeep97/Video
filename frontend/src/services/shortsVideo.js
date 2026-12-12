@@ -3,10 +3,11 @@
 //   💰 $1,000 If     — $1,000 in one market from a famous moment, the money counts up or down
 //   🤔 Guess the Market — a chart with no name and no prices, 4 choices, then the answer
 //   ⏰ Recovery Clock — a fall from an old high, and a clock that counts until the price is back
+//   📖 Story — a short market story: captions beat by beat over a real chart (or a timeline), a big counter
 // Same look, safe area and rules as the Chart Game: frame(t) depends only on t, so the
 // preview and the recording match; the music is synthesised (no copyright).
 import { LW, LH, FPS, rr, text, rich, pill, F, COL, clamp, sm, outCubic, outBack, win, DISCLAIMER } from './chartGame.js';
-import { raceScore, thousandScore, guessScore, recoveryScore } from './shortsSound.js';
+import { raceScore, thousandScore, guessScore, recoveryScore, storyScore } from './shortsSound.js';
 
 const MID = 490;                                   // the content column (clear of the Shorts buttons)
 const PANEL = { x: 36, y: 530, w: 908, h: 640 };
@@ -17,8 +18,9 @@ const MON = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 // ── months and money ────────────────────────────────────────────────────────
 export const addM = (ym, n) => { const [y, m] = ym.split('-').map(Number); const i = y * 12 + m - 1 + n; return `${Math.floor(i / 12)}-${String(i % 12 + 1).padStart(2, '0')}`; };
 const months = (a, b) => { const [ya, ma] = a.split('-').map(Number), [yb, mb] = b.split('-').map(Number); return (yb - ya) * 12 + mb - ma; };
+export const monthsBetween = months;
 export const labM = ym => { const [y, m] = ym.split('-'); return `${MON[+m - 1]} ${y}`; };
-const longMonth = ym => { const [y, m] = ym.split('-'); return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+m - 1]} ${y}`; };
+export const longMonth = ym => { const [y, m] = ym.split('-'); return `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][+m - 1]} ${y}`; };
 export const money = v => '$' + Math.round(v).toLocaleString('en-US');
 export const kmoney = v => (v >= 1e6 ? `$${+(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M` : v >= 1e4 ? `$${+(v / 1e3).toFixed(v >= 1e5 ? 0 : 1)}k` : money(v));
 // what $1,000 became, said simply: 185×, 2.4×, +45%, −64%
@@ -181,7 +183,7 @@ const RT = { go: 1.8, end: 15.4, lesson: 17.6, cta: 20.2, loop: 21.6, total: 22.
 function raceModel(ep, data) {
   const T = RT, NF = Math.round(T.total * FPS);
   const keys = ep.keys, A = keys.map(k => data.assets[k]);
-  const S = keys.map(k => seriesOf(data, k, ep.start).map((c, _, s) => 1000 * c / s[0]));
+  const S = keys.map(k => seriesOf(data, k, ep.start, ep.end || data.end).map((c, _, s) => 1000 * c / s[0]));
   const n = S[0].length;
   const uAt = t => (n - 1) * clamp((t - T.go) / (T.end - T.go), 0, 1);
   let mn = Infinity, mx = -Infinity; for (const s of S) for (const v of s) { mn = Math.min(mn, v); mx = Math.max(mx, v); }
@@ -317,7 +319,7 @@ const KT = { go: 2.2, end: 12.8, final: 12.8, lesson: 15.8, cta: 18.2, loop: 19.
 function thousandModel(ep, data) {
   const T = KT, NF = Math.round(T.total * FPS);
   const a = data.assets[ep.key];
-  const s = seriesOf(data, ep.key, ep.start).map((c, _, x) => 1000 * c / x[0]);
+  const s = seriesOf(data, ep.key, ep.start, ep.end || data.end).map((c, _, x) => 1000 * c / x[0]);
   const n = s.length;
   const uAt = t => (n - 1) * clamp((t - T.go) / (T.end - T.go), 0, 1);
   const valueAt = u => interp(s, u);
@@ -490,7 +492,7 @@ function drawGuess(ctx, t, m, n0, X) {
   const Xi = i => X0 + (X1 - X0) * i / (n - 1);
   const sc = yScale(m.lo, m.hi, false);
   ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
-  grid(ctx, sc, rev && X.on('prices') ? v => (v >= 100 ? kmoney(v) : `$${+v.toFixed(2)}`) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14, ra);
+  grid(ctx, sc, rev && X.on('prices') ? (INDEXES.has(ep.key) ? gridFmt(ep.key) : v => (v >= 100 ? kmoney(v) : `$${+v.toFixed(2)}`)) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14, ra);
   yearLabels(ctx, m.yt, Xi, u, X.on('years') ? 1 : 0);
   // area + line: blue before the answer, the market's colour after
   const k = Math.floor(u), lc = rev ? a.color : '#93C5FD';
@@ -557,6 +559,12 @@ function drawGuess(ctx, t, m, n0, X) {
 // The high = the highest monthly close so far. Point i of the chart = the close of month from+i.
 const CT = { go: 2.2, end: 13.2, final: 13.2, lesson: 16.2, cta: 18.6, loop: 20.0, total: 20.5 };
 export const price = v => (v >= 1000 ? money(v) : v >= 100 ? `$${Math.round(v)}` : `$${v.toFixed(2)}`);
+// the S&P 500, Nasdaq 100 and Dow are index points, not dollars
+const INDEXES = new Set(['spx', 'ndx', 'dji']);
+const pts = v => Math.round(v).toLocaleString('en-US');
+export const priceOf = key => (INDEXES.has(key) ? pts : price);
+// grid labels: $40k, $2,000, $2.50 (or 40,000 points for an index)
+const gridFmt = key => (INDEXES.has(key) ? (w => (w >= 1e5 ? `${+(w / 1e3).toFixed(0)}k` : pts(w))) : (w => (w >= 1e4 ? kmoney(w) : Number.isInteger(w) ? money(w) : `$${+w.toFixed(2)}`)));
 // 179 months → "14 yrs 11 mo"
 export const clockText = mo => { const y = Math.floor(mo / 12), r = Math.floor(mo % 12); return y ? `${y} yr${y === 1 ? '' : 's'}${r ? ` ${r} mo` : ''}` : `${r} mo`; };
 function recoveryModel(ep, data) {
@@ -579,7 +587,7 @@ function recoveryModel(ep, data) {
   const rm = s.map((_, i) => (i < ip ? high : Math.min(...s.slice(ip, i + 1))));
   let mx = 0; for (const v of s) mx = Math.max(mx, v);
   return {
-    kind: 'recovery', ep, T, NF, a, s, n, from, end: data.end, ip, ib, it, high, low: s[it], uAt, rm, back: ib != null, mo: ep.months,
+    kind: 'recovery', ep, T, NF, a, s, n, from, end: data.end, pf: priceOf(ep.key), ip, ib, it, high, low: s[it], uAt, rm, back: ib != null, mo: ep.months,
     tPeak: tAt(ip), tBack: ib != null ? tAt(ib) : null, tRes: ib != null ? Math.max(T.final, tAt(ib) + 1.4) : T.final, sc: yScale(0, mx * 1.12, false), yt: yearTicks(from, n),
   };
 }
@@ -631,7 +639,7 @@ function drawRecovery(ctx, t, m, n0, X) {
   const X0 = PANEL.x + 100, X1 = PANEL.x + PANEL.w - 30;
   const Xi = i => X0 + (X1 - X0) * i / (n - 1), sc = m.sc;
   ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
-  grid(ctx, sc, X.on('prices') ? (w => (w >= 1e4 ? kmoney(w) : Number.isInteger(w) ? money(w) : `$${+w.toFixed(2)}`)) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
+  grid(ctx, sc, X.on('prices') ? gridFmt(ep.key) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
   yearLabels(ctx, m.yt, Xi, u, X.on('years') ? 1 : 0);
   const yH = sc.y(high);
   // under water: red between the line and the old high, from the high until it's back
@@ -663,8 +671,8 @@ function drawRecovery(ctx, t, m, n0, X) {
     pill(ctx, px, py, w, 42, 'rgba(3,5,10,0.8)', c); text(ctx, label, px + w / 2, py + 30, F(800, 26), c);
     ctx.restore();
   };
-  mark(ip, `Top ${price(high)} · ${labM(ep.peak)}`, COL.amber, true, ip + 0.5);
-  mark(m.it, `Low ${price(m.low)} · ${labM(ep.trough)}`, COL.red, false, m.it + 1);
+  mark(ip, `Top ${m.pf(high)} · ${labM(ep.peak)}`, COL.amber, true, ip + 0.5);
+  mark(m.it, `Low ${m.pf(m.low)} · ${labM(ep.trough)}`, COL.red, false, m.it + 1);
   if (ib != null) mark(ib, `Back · ${labM(ep.back)}`, COL.green, true, ib, m.tBack);
   tipDot(ctx, Xi(u), sc.y(v), u <= ip ? a.color : backNow ? COL.green : COL.red, t);
   ctx.restore();
@@ -709,6 +717,199 @@ function drawRecovery(ctx, t, m, n0, X) {
   ctx.restore();
   const fl = done ? 0.4 * Math.exp(-(t - tHit) / 0.12) : 0;
   if (fl > 0.005) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, LW, LH); }
+}
+
+
+// Your own Recovery Clock: the month you pick is "the high"; the clock runs until a close is back above it.
+export function recoveryStats(data, key, peak) {
+  const a = data.assets[key], c = a.c, ip = months(a.start, peak);
+  if (ip < 0 || ip >= c.length - 1) return null;
+  let ib = null; for (let i = ip + 1; i < c.length; i++) if (c[i] >= c[ip]) { ib = i; break; }
+  const seg = c.slice(ip, ib ?? c.length), it = ip + seg.indexOf(Math.min(...seg));
+  return {
+    high: c[ip], trough: addM(a.start, it), low: c[it], dd: Math.round((c[it] / c[ip] - 1) * 100), need: Math.round((c[ip] / c[it] - 1) * 100),
+    back: ib != null ? addM(a.start, ib) : null, months: (ib ?? c.length - 1) - ip, below: ib != null ? null : Math.round((1 - c[c.length - 1] / c[ip]) * 100),
+  };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// 📖 STORY
+// ════════════════════════════════════════════════════════════════════════════
+// ep.chart: { key, start, end } (monthly closes in the data file), { name, color, lab[], s[], src } (an
+// embedded series, e.g. weekly), or null (no price series exists: a timeline instead).
+// ep.beats: [{ i (point on the chart) | when (timeline), text, n? }]; ep.counter: { kind: price | change | beats }.
+// The chart moves from beat to beat with equal time for each caption, easing into every beat.
+const ST = { go: 2.2, end: 17.0, final: 17.0, lesson: 19.6, cta: 22.4, loop: 23.8, total: 24.3 };
+export const STORY_BEATS = 6;
+function storyChart(ep, data) {
+  const c = ep.chart;
+  if (!c) return null;
+  if (c.key) {
+    const a = data.assets[c.key], s = a.c.slice(months(a.start, c.start), months(a.start, c.end || data.end) + 1);
+    return { name: a.name, color: a.color, s, lab: s.map((_, i) => labM(addM(c.start, i))), src: `${a.name.toUpperCase()} · MONTHLY CLOSE`, pf: priceOf(c.key), gf: gridFmt(c.key), monthly: c.start };
+  }
+  return { name: c.name, color: c.color, s: c.s, lab: c.lab, src: c.src, pf: price, gf: gridFmt('') };
+}
+function storyModel(ep, data) {
+  const T = ST, NF = Math.round(T.total * FPS);
+  const ch = storyChart(ep, data), beats = ep.beats.slice(0, STORY_BEATS), B = beats.length;
+  const n = ch ? ch.s.length : B;
+  const bi = beats.map((b, k) => (ch ? clamp(Math.round(b.i ?? 0), 0, n - 1) : k));
+  // knots: the start, every beat, the end; equal time for each step (a short pause where the chart
+  // does not move, e.g. a caption on the very first point, so it never stands still for long)
+  const knots = [0, ...bi, n - 1];
+  const w = knots.map((x, k) => (k === 0 ? 0 : x === knots[k - 1] ? 0.4 : 1)), W = w.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  const tk = w.map(v => { acc += v; return T.go + (T.end - T.go) * acc / W; });
+  const uAt = t => {
+    if (t <= tk[0]) return 0;
+    for (let k = 1; k < knots.length; k++) if (t <= tk[k]) return knots[k - 1] + (knots[k] - knots[k - 1]) * sm((t - tk[k - 1]) / (tk[k] - tk[k - 1]));
+    return n - 1;
+  };
+  const bt = beats.map((_, k) => tk[k + 1]);                    // when each caption comes in
+  let lo = 0, hi = 1, sc = null;
+  if (ch) { lo = Math.min(...ch.s); hi = Math.max(...ch.s); const pad = (hi - lo) * 0.1 || hi * 0.1; sc = yScale(Math.max(0, lo - pad), hi + pad, false); }
+  // x labels: years for long charts, months for short ones
+  let xt = [];
+  if (ch?.monthly) xt = yearTicks(ch.monthly, n);
+  else if (ch) {
+    const firsts = []; let last = '';
+    ch.lab.forEach((l, i) => { const k = l.slice(0, 3) + l.slice(-4); if (k !== last) { firsts.push([i, l.slice(0, 3)]); last = k; } });
+    const step = Math.ceil(firsts.length / 6); xt = firsts.filter((_, j) => j % step === 0 && firsts[j][0] > 0);
+  }
+  const nb = beats.map(b => (typeof b.n === 'number' ? b.n : null));
+  return { kind: 'story', ep, T, NF, ch, n, beats, B, bi, bt, uAt, sc, xt, nb, cnt: ep.counter || { kind: ch ? 'price' : 'beats' } };
+}
+const beatAt = (m, t) => { let k = -1; m.bt.forEach((b, j) => { if (t >= b - 0.05) k = j; }); return k; };
+// the big counter: the price on the chart, the % since the start, or the numbers set on the beats (ticking)
+function storyCounter(m, t, u) {
+  const c = m.cnt;
+  // green while it is up from the start and near its high so far; red once it is 10% or more below that high
+  const down = v => v < m.ch.s[0] || v < 0.9 * Math.max(...m.ch.s.slice(0, Math.floor(u) + 1), v);
+  if (c.kind === 'price' && m.ch) { const v = interp(m.ch.s, u); return { text: m.ch.pf(v), col: down(v) ? COL.red : COL.green }; }
+  if (c.kind === 'change' && m.ch) { const x = interp(m.ch.s, u) / m.ch.s[0] - 1; return { text: `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))}%`, col: x >= 0 ? COL.green : COL.red }; }
+  // a beat can show words instead ("Pennies"); before the first number, the timeline shows the date
+  const k = beatAt(m, t);
+  if (k >= 0 && m.beats[k].big) return { text: m.beats[k].big, col: COL.red };
+  let prev = null, cur = null, t0 = 0;
+  m.bt.forEach((b, j) => { if (m.nb[j] != null && t >= b - 0.05) { prev = cur; cur = m.nb[j]; t0 = b; } });
+  if (cur == null) return k >= 0 && !m.ch ? { text: m.beats[k].when || '', col: COL.white, when: true } : null;
+  const v = (prev ?? 0) + (cur - (prev ?? 0)) * sm((t - t0) / 0.9), dec = c.dec ?? 0;
+  return { text: `${c.pre ?? ''}${v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })}${c.suf ?? ''}`, col: COL.amber };
+}
+
+function drawStory(ctx, t, m, n0, X) {
+  const { ep, T, ch, n } = m;
+  const u = m.uAt(t), k = beatAt(m, t), col = ch?.color || '#FBBF24';
+  background(ctx, hexRGB(col), 0.08);
+  const pulse = k >= 0 ? 0.02 * Math.exp(-(t - m.bt[k]) / 0.14) : 0;
+  ctx.save(); if (pulse > 0.0005) { ctx.translate(MID, 860); ctx.scale(1 + pulse, 1 + pulse); ctx.translate(-MID, -860); }
+
+  if (X.on('badge')) badge(ctx, X.say('badge'));
+  // ── top: the title → the counter ──
+  const goA = sm((t - T.go) / 0.35);
+  if (goA < 1) {
+    ctx.save(); ctx.globalAlpha *= 1 - goA;
+    if (X.on('title')) {
+      const ls = X.say('title').split('\n').flatMap(l => wrap(ctx, l, F(900, 76), 880)).slice(0, 2);
+      ls.forEach((l, i) => rich(ctx, [{ text: l, font: F(900, 76), color: COL.white, glow: `rgba(${hexRGB(col)},0.5)`, blur: 24 }], MID, (ls.length > 1 ? 300 : 340) + i * 86, 900));
+    }
+    if (X.on('hookSub')) text(ctx, X.say('hookSub'), MID, 466, F(700, 46), COL.amber, 'center', 1, '0px', 900);
+    ctx.restore();
+  }
+  if (goA > 0) {
+    ctx.save(); ctx.globalAlpha *= goA;
+    if (X.on('topLine')) text(ctx, X.say('topLine'), MID, 248, F(800, 44), COL.muted, 'center', 1, '0px', 900);
+    const c = storyCounter(m, t, u);
+    if (c && X.on('counter')) {
+      const pop = 1 + 0.08 * (k >= 0 ? Math.exp(-(t - m.bt[k]) / 0.18) : 0);
+      ctx.save(); ctx.translate(MID, 395); ctx.scale(pop, pop); ctx.translate(-MID, -395);
+      rich(ctx, [{ text: c.when ? X.say(`when${k + 1}`) : c.text, font: F(900, c.when ? 110 : 140), color: c.col, glow: `rgba(${hexRGB(c.col.startsWith('#') ? c.col : '#FBBF24')},0.55)`, blur: 28 }], MID, 395, 900);
+      ctx.restore();
+    }
+    if (X.on('counterLine')) {
+      const line = ch ? `📅 ${ch.lab[Math.round(u)]}` : m.cnt.kind === 'beats' && X.on('counterLabel') && c && !c.when && !(k >= 0 && m.beats[k].big) ? X.say('counterLabel') : '';
+      text(ctx, line, MID, 476, F(800, 46), COL.white, 'center', 0.9, '0px', 900);
+    }
+    ctx.restore();
+  }
+
+  // ── chart (or the timeline) ──
+  panel(ctx);
+  if (X.on('panelLabel')) text(ctx, X.say('panelLabel'), PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 860);
+  ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
+  if (ch) {
+    const X0 = PANEL.x + 100, X1 = PANEL.x + PANEL.w - 40, Xi = i => X0 + (X1 - X0) * i / Math.max(1, n - 1), sc = m.sc;
+    grid(ctx, sc, X.on('prices') ? ch.gf : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
+    if (X.on('years')) for (const [i, l] of m.xt) {
+      const x = Math.round(Xi(i)) + 0.5;
+      ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.05)'; ctx.beginPath(); ctx.moveTo(x, PLOT.top - 10); ctx.lineTo(x, PLOT.bottom + 8); ctx.stroke(); ctx.restore();
+      if (i <= u + 0.5) text(ctx, l, x, PANEL.y + PANEL.h - 22, F(700, 26), COL.muted, 'center');
+    }
+    const kf = Math.floor(u);
+    ctx.beginPath(); ctx.moveTo(Xi(0), PLOT.bottom + 60);
+    for (let i = 0; i <= kf; i++) ctx.lineTo(Xi(i), sc.y(ch.s[i]));
+    if (u > kf) ctx.lineTo(Xi(u), sc.y(interp(ch.s, u)));
+    ctx.lineTo(Xi(u), PLOT.bottom + 60); ctx.closePath();
+    const ag = ctx.createLinearGradient(0, PLOT.top, 0, PLOT.bottom + 60); ag.addColorStop(0, `rgba(${hexRGB(col)},0.22)`); ag.addColorStop(1, `rgba(${hexRGB(col)},0)`);
+    ctx.fillStyle = ag; ctx.fill();
+    drawLine(ctx, ch.s, u, Xi, sc.y, col, 6);
+    // a numbered dot on the chart for each beat already reached
+    if (X.on('dots')) m.bi.forEach((i, j) => {
+      const a2 = sm((t - m.bt[j]) / 0.3) * (1 - sm((t - T.cta) / 0.25));
+      if (a2 <= 0) return;
+      const x = Xi(i), y = sc.y(ch.s[i]), z = 1 + 0.4 * Math.exp(-(t - m.bt[j]) / 0.15), above = y > PLOT.top + 80;
+      ctx.save(); ctx.globalAlpha *= a2;
+      ctx.strokeStyle = COL.amber; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 10 * z, 0, 7); ctx.stroke();
+      const by = above ? y - 52 : y + 52;
+      ctx.fillStyle = j === k ? COL.amber : 'rgba(3,5,10,0.85)'; ctx.beginPath(); ctx.arc(x, by, 22, 0, 7); ctx.fill();
+      ctx.strokeStyle = COL.amber; ctx.lineWidth = 2; ctx.stroke();
+      text(ctx, String(j + 1), x, by + 10, F(900, 28), j === k ? '#0B1222' : COL.amber);
+      ctx.restore();
+    });
+    tipDot(ctx, Xi(u), sc.y(interp(ch.s, u)), col, t);
+  } else {
+    // timeline: one row per beat, filled up to the current one
+    const B = m.B, top = PANEL.y + 110, bot = PANEL.y + PANEL.h - 50, gap = (bot - top) / Math.max(1, B - 1), x = PANEL.x + 90;
+    ctx.save(); ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bot); ctx.stroke();
+    const fillTo = top + gap * clamp(u, 0, B - 1);
+    if (t > T.go) { ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 14; ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, fillTo); ctx.stroke(); }
+    ctx.restore();
+    m.beats.forEach((b, j) => {
+      const y = top + gap * j, reached = t >= m.bt[j] - 0.05, cur = j === k;
+      const z = cur ? 1 + 0.3 * Math.exp(-(t - m.bt[j]) / 0.15) : 1;
+      ctx.save(); ctx.fillStyle = reached ? (cur ? COL.amber : col) : 'rgba(255,255,255,0.15)';
+      ctx.beginPath(); ctx.arc(x, y, (cur ? 20 : 13) * z, 0, 7); ctx.fill(); ctx.restore();
+      if (X.on('years')) text(ctx, X.say(`when${j + 1}`), x + 50, y + 14, F(cur ? 900 : 700, cur ? 44 : 36), reached ? (cur ? COL.white : COL.muted) : 'rgba(148,163,184,0.35)', 'left', 1, '0px', PANEL.w - 160);
+    });
+  }
+  ctx.restore();
+
+  // ── bottom box: the caption for this beat → the lesson ──
+  const lessonA = sm((t - T.lesson) / 0.3);
+  capBox(ctx, 1, lessonA);
+  const capA = 1 - lessonA;
+  if (t < m.bt[0] && X.on('intro')) {
+    const [g1 = '', g2 = ''] = X.say('intro').split('\n'), ia = capA * (1 - sm((t - m.bt[0] + 0.3) / 0.3));
+    text(ctx, g1, MID, CAP.y + (g2 ? 150 : 186), F(800, 56), COL.white, 'center', ia, '0px', 860);
+    if (g2) text(ctx, g2, MID, CAP.y + 222, F(700, 46), COL.muted, 'center', ia, '0px', 860);
+  }
+  if (k >= 0 && capA > 0) {
+    const a = capA * sm((t - m.bt[k]) / 0.3), dy = 24 * (1 - sm((t - m.bt[k]) / 0.35));
+    ctx.save(); ctx.globalAlpha *= a; ctx.translate(0, dy);
+    if (X.on('beatTag')) text(ctx, `${k + 1}/${m.B}  ·  ${ch ? ch.lab[m.bi[k]] : X.say(`when${k + 1}`)}`, MID, CAP.y + 66, F(800, 32), COL.amber, 'center', 1, '3px', 860);
+    if (X.on(`beat${k + 1}`)) {
+      const ls = X.say(`beat${k + 1}`).split('\n').filter(l => l.trim()).flatMap(l => wrap(ctx, l, F(800, 50), 840)).slice(0, 3);
+      const y0 = CAP.y + (ls.length >= 3 ? 140 : ls.length === 2 ? 168 : 196);
+      ls.forEach((l, i) => text(ctx, l, MID, y0 + i * 64, F(800, 50), COL.white, 'center', 1, '0px', 860));
+    }
+    ctx.restore();
+  }
+  lesson(ctx, t, T.lesson, X, col);
+  endScreen(ctx, t, T.cta, END_LINES(X));
+  disclaimer(ctx, X);
+  ctx.restore();
 }
 
 // ── texts on screen: each one can be switched off, most can be rewritten ────
@@ -805,7 +1006,7 @@ export const TEXTS = {
     { id: 'date', where: 'under the clock', at: 8, group: 'Top', sample: () => '📅 the date and how far below the high' },
     { id: 'result', where: 'under the clock when it stops', at: m => (m.tBack ?? m.T.final) + 0.8, group: 'Top', def: m => (m.back ? 'to get back to the high ✅' : 'and still not back ⏳'), edit: 'video' },
     { id: 'panelLabel', where: 'top-left of the chart', at: 8, group: 'Chart', def: m => `${m.a.name.toUpperCase()} · MONTHLY CLOSE · PRICE ONLY`, edit: 'video' },
-    { id: 'highLine', where: 'on the dashed line', at: 8, group: 'Chart', def: m => `Old high ${price(m.high)}`, edit: 'video' },
+    { id: 'highLine', where: 'on the dashed line', at: 8, group: 'Chart', def: m => `Old high ${m.pf(m.high)}`, edit: 'video' },
     PRICES(8, 'Price labels on the left'),
     YEARS(8),
     { id: 'marks', where: 'on the chart', at: m => (m.tBack ?? m.T.final) + 0.6, group: 'Chart', sample: m => `Top, Low${m.back ? ' and Back' : ''} tags (with dates)` },
@@ -821,6 +1022,26 @@ export const TEXTS = {
     { id: 'lessonTitle', where: 'bottom box, near the end', at: 17.2, group: 'Bottom box', def: () => '💡 LESSON', edit: 'list' },
     { id: 'lesson', where: 'bottom box, near the end', at: 17.2, group: 'Bottom box', def: m => m.ep.lesson, edit: 'video', lines: 3 },
     ...END('Would you have waited?', 19.4),
+  ],
+  story: [
+    { id: 'badge', where: 'small label at the very top', at: 1.2, group: 'Top', def: (m, n) => `📖 MARKET STORY #${n}`, edit: 'list' },
+    { id: 'title', where: 'big title at the start', at: 1.2, group: 'Top', def: m => m.ep.title, edit: 'video', lines: 2 },
+    { id: 'hookSub', where: 'under the big title', at: 1.2, group: 'Top', def: () => 'Watch what happened 👇', edit: 'list' },
+    { id: 'topLine', where: 'top line once it starts', at: m => m.bt[0] + 0.6, group: 'Top', def: m => m.ep.title.replace(/\n/g, ' '), edit: 'video' },
+    { id: 'counter', where: 'big number at the top', at: m => m.bt[m.B - 1] + 0.6, group: 'Top', sample: m => (m.cnt.kind === 'beats' ? `The big number (${m.cnt.pre ?? ''}…${m.cnt.suf ?? ''}), ticking` : m.cnt.kind === 'change' ? 'The % change since the start, ticking' : 'The price, ticking with the chart') },
+    { id: 'counterLine', where: 'under the big number', at: m => m.bt[0] + 0.6, group: 'Top', sample: m => (m.ch ? '📅 the date, moving with the chart' : 'The label under the number') },
+    { id: 'counterLabel', where: 'under the big number', at: m => m.bt[m.B - 1] + 0.6, group: 'Top', def: m => m.cnt.label || '', edit: 'video', show: m => !m.ch && m.cnt.kind === 'beats' },
+    { id: 'panelLabel', where: 'top-left of the chart', at: m => m.bt[0] + 0.6, group: 'Chart', def: m => (m.ch ? m.ch.src : 'TIMELINE'), edit: 'video' },
+    { ...PRICES(8, 'Price labels on the left'), show: m => !!m.ch },
+    { id: 'years', where: 'under the chart', at: 8, group: 'Chart', sample: m => (m.ch ? 'Date labels under the chart' : 'The dates on the timeline') },
+    { id: 'dots', where: 'on the chart', at: m => m.bt[m.B - 1] + 0.6, group: 'Chart', sample: () => 'Numbered dots where each caption happens', show: m => !!m.ch },
+    ...Array.from({ length: STORY_BEATS }, (_, j) => ({ id: `when${j + 1}`, where: `timeline, date of caption ${j + 1}`, at: m => m.bt[j] + 0.6, group: 'Chart', def: m => m.beats[j]?.when || '', edit: 'video', show: m => !m.ch && j < m.B })),
+    { id: 'intro', where: 'bottom box at the start', at: 1.2, group: 'Captions (bottom box)', def: m => (m.ch ? 'A true story.\nReal dates, real prices.' : 'A true story.\nReal dates, real numbers.'), edit: 'list', lines: 2 },
+    { id: 'beatTag', where: 'above each caption', at: m => m.bt[0] + 0.6, group: 'Captions (bottom box)', sample: m => `1/${m.B} · ${m.ch ? m.ch.lab[m.bi[0]] : m.beats[0].when} (step and date)` },
+    ...Array.from({ length: STORY_BEATS }, (_, j) => ({ id: `beat${j + 1}`, where: `caption ${j + 1}`, at: m => m.bt[j] + 0.8, group: 'Captions (bottom box)', def: m => m.beats[j]?.text || '', edit: 'video', lines: 3, show: m => j < m.B })),
+    { id: 'lessonTitle', where: 'bottom box, near the end', at: 20.6, group: 'End card', def: () => '💡 LESSON', edit: 'list' },
+    { id: 'lesson', where: 'bottom box, near the end', at: 20.6, group: 'End card', def: m => m.ep.lesson, edit: 'video', lines: 3 },
+    ...END('What would you have done?', 23),
   ],
 };
 export const textAt = (x, m) => (typeof x.at === 'function' ? x.at(m) : x.at);
@@ -843,6 +1064,7 @@ const KINDS = {
   thousand: { model: thousandModel, draw: drawThousand, score: thousandScore },
   guess: { model: guessModel, draw: drawGuess, score: guessScore },
   recovery: { model: recoveryModel, draw: drawRecovery, score: recoveryScore },
+  story: { model: storyModel, draw: drawStory, score: storyScore },
 };
 const models = new Map();
 export function getModel(kind, ep, data) {
@@ -850,7 +1072,7 @@ export function getModel(kind, ep, data) {
   if (!models.has(key)) models.set(key, KINDS[kind].model(ep, data));
   return models.get(key);
 }
-export const totalOf = kind => ({ race: RT, thousand: KT, guess: GT, recovery: CT })[kind].total;
+export const totalOf = kind => ({ race: RT, thousand: KT, guess: GT, recovery: CT, story: ST })[kind].total;
 
 // A player for one episode on one canvas (any 9:16 size): draw(t), with a smooth loop back to frame 0.
 // texts: { id: true|false } (missing = recommended); words: { id: 'your words' } (missing = the original words)
@@ -915,6 +1137,14 @@ export function postFor(kind, ep, data, n) {
       + `Would you have held? Comment below 👇\n\n${NOTE}\n\n#investing #trading #${TAG[ep.key]} #whatif #shorts`;
     return { titles, description, pinned: 'Would you have held through the drops? 👇', igCaption: `${titles[0]}\n\n${description}` };
   }
+  if (kind === 'story') {
+    const title = ep.title.replace(/\n/g, ' ');
+    const titles = [`${title} 📉`, `${title} | Market Story #${n}`, `The true story: ${title}`];
+    const steps = m.beats.map((b, j) => `${m.ch ? m.ch.lab[m.bi[j]] : b.when}: ${b.text}`).join('\n');
+    const tags = m.ch?.name ? `#${m.ch.name.toLowerCase().replace(/[^a-z0-9]/g, '')}` : '#markethistory';
+    const description = `${title}${ep.when ? ` (${ep.when})` : ''}\n\n${steps}\n\n💡 ${ep.lesson}\n\n${ep.sources ? `Sources: ${ep.sources}.\n` : ''}What would you have done? Comment below 👇\n\n${ep.chart ? NOTE : 'A true market story. Educational only. Not investment advice.'}\n\n#investing #trading #markethistory ${tags} #shorts`;
+    return { titles, description, pinned: 'What would you have done? 👇', igCaption: `${titles[0]}\n\n${description}` };
+  }
   if (kind === 'recovery') {
     const nm = data.assets[ep.key].name, tag = TAG[ep.key], clk = clockText(m.mo);
     const titles = [
@@ -922,7 +1152,7 @@ export function postFor(kind, ep, data, n) {
       `How long did ${nm} take to recover? ⏰ #${n}`,
       `The ${nm} recovery clock: ${labM(ep.peak)} high ⏰`,
     ];
-    const description = `${nm} closed at a high of ${price(ep.high)} in ${labM(ep.peak)}. Then it fell ${-ep.dd}% to ${price(ep.low)} (${labM(ep.trough)}).
+    const description = `${nm} closed at a high of ${priceOf(ep.key)(ep.high)} in ${labM(ep.peak)}. Then it fell ${-ep.dd}% to ${priceOf(ep.key)(ep.low)} (${labM(ep.trough)}).
 `
       + (ep.back ? `It closed above the old high again in ${labM(ep.back)}: ${clk} later.
 ` : `By ${labM(data.end)} it is still ${ep.below}% below that high: ${clk} and counting.

@@ -201,3 +201,27 @@ export function recoveryScore(m, sr) {
   x.add(x.ding(1046.5, 1.0), T.cta, 0.2); x.add(x.ding(1568, 1.2), T.cta + 0.12, 0.2);
   return x.master(T.loop);
 }
+
+// Story: a calm, steady beat; a ding on every caption; a soft boom on the last one.
+export function storyScore(m, sr) {
+  const T = m.T, x = makeMixer(T.total, sr);
+  x.add(x.pad(T.lesson + 0.5), 0, 0.04);
+  x.add(x.whoosh(0.7), 0.05, 0.25);
+  x.add(x.ding(1046.5, 0.9), 0.7, 0.14);
+  const beat = 60 / 100, roots = [55, 49, 43.65, 49];
+  for (let t0 = T.go, j = 0; t0 < T.lesson - 0.1; t0 += beat, j++) {
+    const p = (t0 - T.go) / (T.lesson - T.go);
+    x.add(x.kick(), t0, 0.22 + 0.12 * p);
+    x.add(x.hat(), t0 + beat / 2, 0.04 + 0.03 * p, 0.3);
+    if (j % 2 === 0) x.add(x.bass(roots[Math.floor(j / 8) % 4]), t0, 0.08);
+  }
+  m.bt.forEach((t, j) => {
+    const last = j === m.bt.length - 1;
+    x.add(x.whoosh(0.4), t - 0.3, 0.1, j % 2 ? 0.3 : -0.3);
+    if (last) { x.add(x.boom(), t, 0.6); x.add(x.chord([110, 130.81, 164.81, 220], 2.2, 0.8), t + 0.05, 0.2); }
+    else x.add(x.ding(880 * Math.pow(2, (j % 4) / 6), 0.8), t, 0.14);
+  });
+  x.add(x.ding(1568), T.lesson, 0.24);
+  x.add(x.ding(1046.5, 1.0), T.cta, 0.2); x.add(x.ding(1568, 1.2), T.cta + 0.12, 0.2);
+  return x.master(T.loop);
+}
