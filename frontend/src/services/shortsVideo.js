@@ -67,11 +67,13 @@ function capBox(ctx, a, glow = 0) {
   ctx.strokeStyle = glow > 0 ? `rgba(251,191,36,${0.15 + 0.5 * glow})` : 'rgba(255,255,255,0.08)'; ctx.lineWidth = glow > 0 ? 3 : 2; ctx.stroke();
   ctx.restore();
 }
-function lesson(ctx, t, t0, s, col = COL.white) {
+// a title and up to 3 lines in the bottom box (your own line breaks are kept, long lines wrap)
+function lesson(ctx, t, t0, X, col = COL.white, titleId = 'lessonTitle', bodyId = 'lesson') {
   const a = sm((t - t0) / 0.3);
   if (a <= 0) return;
-  text(ctx, '💡 LESSON', MID, CAP.y + 74, F(900, 38), COL.amber, 'center', a, '4px');
-  const ls = wrap(ctx, s, F(800, 52), 840).slice(0, 3);
+  if (X.on(titleId)) text(ctx, X.say(titleId), MID, CAP.y + 74, F(900, 38), COL.amber, 'center', a, '4px', 860);
+  if (!X.on(bodyId)) return;
+  const ls = X.say(bodyId).split('\n').filter(l => l.trim()).flatMap(l => wrap(ctx, l, F(800, 52), 840)).slice(0, 3);
   const y0 = CAP.y + (ls.length >= 3 ? 146 : ls.length === 2 ? 170 : 200);
   ls.forEach((l, i) => text(ctx, l, MID, y0 + i * 66, F(800, 52), i === 0 ? COL.white : col, 'center', a * sm((t - t0 - 0.25 * i) / 0.3), '0px', 860));
 }
@@ -83,19 +85,20 @@ function endScreen(ctx, t, t0, lines) {
   rr(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, 30); ctx.fillStyle = 'rgba(3,5,10,0.84)'; ctx.fill();
   const s = 0.85 + 0.15 * outBack((t - t0) / 0.4);
   ctx.translate(MID, 880); ctx.scale(s, s); ctx.translate(-MID, -880);
+  if (!lines.length) { ctx.restore(); return; }
   const ys = []; let y = 0;
   lines.forEach(([, , , gap]) => { ys.push(y); y += gap; });
   const shift = 890 - (ys[0] + ys[ys.length - 1]) / 2;
   lines.forEach(([str, font, col], i) => text(ctx, str, MID, ys[i] + shift, font, col, 'center', 1, '0px', 860));
   ctx.restore();
 }
-const END_LINES = ask => [
-  [ask, F(900, 66), COL.white, 110],
-  ['Comment below 👇', F(900, 64), COL.white, 100],
-  ['📤 Send this to a friend who trades', F(800, 46), COL.blue, 82],
-  ['Follow for more 🔔', F(700, 42), COL.amber, 0],
-];
-const disclaimer = ctx => text(ctx, DISCLAIMER, MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860);
+const END_LINES = X => {
+  const L = [['endAsk', F(900, 66), COL.white, 110], ['endComment', F(900, 64), COL.white, 100], ['share', F(800, 46), COL.blue, 82], ['follow', F(700, 42), COL.amber, 0]]
+    .filter(([id]) => X.on(id) && X.say(id).trim()).map(([id, f, c, g]) => [X.say(id), f, c, g]);
+  if (L.length) L[L.length - 1][3] = 0;
+  return L;
+};
+const disclaimer = (ctx, X) => { if (X.on('disclaimer')) text(ctx, X.say('disclaimer'), MID, CAP.y + CAP.h + 46, F(600, 24), 'rgba(148,163,184,0.75)', 'center', 1, '0px', 860); };
 const hexRGB = h => `${parseInt(h.slice(1, 3), 16)},${parseInt(h.slice(3, 5), 16)},${parseInt(h.slice(5, 7), 16)}`;
 
 // a y scale: log when the values spread a lot, else linear; ticks for the grid
@@ -206,7 +209,7 @@ function raceModel(ep, data) {
   return { kind: 'race', ep, T, NF, keys, A, S, n, uAt, log, camLo, camHi, ranks, leadTimes, finals, winner, yt: yearTicks(ep.start, n) };
 }
 
-function drawRace(ctx, t, m, n0) {
+function drawRace(ctx, t, m, n0, X) {
   const { ep, T, A, S, n } = m;
   const f = clamp(Math.round(t * FPS), 0, m.NF), u = m.uAt(t);
   const wc = A[m.winner].color, done = t >= T.end;
@@ -215,48 +218,48 @@ function drawRace(ctx, t, m, n0) {
   const punch = t >= T.end ? 0.03 * Math.exp(-(t - T.end) / 0.14) : 0;
   ctx.save(); if (punch > 0.0005) { ctx.translate(MID, 860); ctx.scale(1 + punch, 1 + punch); ctx.translate(-MID, -860); }
 
-  badge(ctx, `🏁 MARKET RACE #${n0}`);
+  if (X.on('badge')) badge(ctx, X.say('badge'));
   // ── top: the question → the date → the winner ──
   const winA = sm((t - T.end) / 0.35);
   if (winA < 1) {
     ctx.save(); ctx.globalAlpha *= 1 - winA;
-    const title = ep.title;
-    text(ctx, title, MID, 300, F(900, title.length > 22 ? 70 : 92), COL.white, 'center', 1, '0px', 900);
-    text(ctx, `$1,000 in each · ${ep.span}`, MID, 382, F(800, 48), COL.amber, 'center', 1, '0px', 900);
+    const title = X.say('title');
+    if (X.on('title')) text(ctx, title, MID, 300, F(900, title.length > 22 ? 70 : 92), COL.white, 'center', 1, '0px', 900);
+    if (X.on('sub')) text(ctx, X.say('sub'), MID, 382, F(800, 48), COL.amber, 'center', 1, '0px', 900);
     const qA = 1 - sm((t - T.go) / 0.3);
-    if (qA > 0) text(ctx, 'Who wins? Guess now 👇', MID, 462, F(700, 46), COL.white, 'center', 0.9 * qA, '0px', 900);
+    if (qA > 0 && X.on('question')) text(ctx, X.say('question'), MID, 462, F(700, 46), COL.white, 'center', 0.9 * qA, '0px', 900);
     const dA = sm((t - T.go) / 0.3);
-    if (dA > 0) text(ctx, `📅 ${dateAt(ep.start, Math.round(u))}`, MID, 466, F(900, 58), COL.white, 'center', dA, '0px', 900);
+    if (dA > 0 && X.on('date')) text(ctx, `📅 ${dateAt(ep.start, Math.round(u))}`, MID, 466, F(900, 58), COL.white, 'center', dA, '0px', 900);
     ctx.restore();
   }
   if (winA > 0) {
     const s = 1.15 - 0.15 * outBack((t - T.end) / 0.45);
     ctx.save(); ctx.globalAlpha *= winA; ctx.translate(MID, 320); ctx.scale(s, s); ctx.translate(-MID, -320);
-    rich(ctx, [{ text: `🏆 ${A[m.winner].name} wins!`, font: F(900, 104), color: COL.white, glow: `rgba(${hexRGB(wc)},0.8)`, blur: 34 }], MID, 320, 900);
+    if (X.on('winner')) rich(ctx, [{ text: X.say('winner'), font: F(900, 104), color: COL.white, glow: `rgba(${hexRGB(wc)},0.8)`, blur: 34 }], MID, 320, 900);
     ctx.restore();
-    text(ctx, `${labM(ep.start)} → ${labM(ep.end)}`, MID, 410, F(700, 46), COL.muted, 'center', winA, '0px', 900);
-    text(ctx, `$1,000 → ${money(m.finals[m.winner])}`, MID, 478, F(900, 54), wc, 'center', winA, '0px', 900);
+    if (X.on('winDates')) text(ctx, X.say('winDates'), MID, 410, F(700, 46), COL.muted, 'center', winA, '0px', 900);
+    if (X.on('winMoney')) text(ctx, X.say('winMoney'), MID, 478, F(900, 54), wc, 'center', winA, '0px', 900);
   }
 
   // ── chart ──
   panel(ctx);
-  text(ctx, 'VALUE OF $1,000 · MONTHLY', PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 520);
-  text(ctx, m.log ? 'LOG SCALE' : 'PRICE ONLY', PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 24), 'rgba(148,163,184,0.7)', 'right', 1, '2px', 300);
+  if (X.on('panelLabel')) text(ctx, X.say('panelLabel'), PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 520);
+  if (X.on('scale')) text(ctx, X.say('scale'), PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 24), 'rgba(148,163,184,0.7)', 'right', 1, '2px', 300);
   const X0 = PANEL.x + 100, X1 = PANEL.x + PANEL.w - 196;
-  const X = i => X0 + (X1 - X0) * i / (n - 1);
+  const Xi = i => X0 + (X1 - X0) * i / (n - 1);
   const lo = m.log ? 10 ** m.camLo[f] : m.camLo[f], hi = m.log ? 10 ** m.camHi[f] : m.camHi[f];
   const sc = yScale(lo, hi, m.log);
   ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
-  grid(ctx, sc, kmoney, PANEL.x + 14, PANEL.x + PANEL.w - 14);
-  yearLabels(ctx, m.yt, X, Math.max(0, u));
+  grid(ctx, sc, X.on('prices') ? kmoney : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
+  yearLabels(ctx, m.yt, Xi, Math.max(0, u), X.on('years') ? 1 : 0);
   dashed(ctx, sc.y(1000), X0, X1 + 170, 'rgba(251,191,36,0.9)', '');
   // lines: the leader drawn last (on top)
   const order = S.map((_, j) => j).sort((a, b) => m.ranks[b][f] - m.ranks[a][f]);
-  for (const j of order) drawLine(ctx, S[j], u, X, sc.y, A[j].color, j === m.winner && done ? 8 : 6);
+  for (const j of order) drawLine(ctx, S[j], u, Xi, sc.y, A[j].color, j === m.winner && done ? 8 : 6);
   // value tags at the tips, pushed apart so they never overlap
-  const tips = S.map((s, j) => ({ j, x: X(u), y: sc.y(interp(s, u)), v: interp(s, u) }));
+  const tips = S.map((s, j) => ({ j, x: Xi(u), y: sc.y(interp(s, u)), v: interp(s, u) }));
   for (const p of tips) tipDot(ctx, p.x, p.y, A[p.j].color, t);
-  const tags = [...tips].sort((a, b) => a.y - b.y);
+  const tags = X.on('tags') ? [...tips].sort((a, b) => a.y - b.y) : [];
   const H = 46, G = 6;
   for (let i = 0; i < tags.length; i++) tags[i].ty = clamp(tags[i].y, PLOT.top + H / 2, PLOT.bottom - H / 2);
   for (let i = 1; i < tags.length; i++) tags[i].ty = Math.max(tags[i].ty, tags[i - 1].ty + H + G);
@@ -270,10 +273,10 @@ function drawRace(ctx, t, m, n0) {
   }
   ctx.restore();
   // lead change flash
-  for (const lt of m.leadTimes) if (t >= lt && t < lt + 0.9) {
+  if (X.on('newLeader')) for (const lt of m.leadTimes) if (t >= lt && t < lt + 0.9) {
     const a = win(t, lt, lt + 0.9, 0.15), s = 0.8 + 0.2 * outBack((t - lt) / 0.25);
     ctx.save(); ctx.globalAlpha *= a; ctx.translate(MID, CAP.y); ctx.scale(s, s);
-    pill(ctx, -170, -30, 340, 60, 'rgba(251,191,36,0.95)'); text(ctx, '⚡ NEW LEADER', 0, 12, F(900, 32), '#111827', 'center', 1, '2px');
+    pill(ctx, -170, -30, 340, 60, 'rgba(251,191,36,0.95)'); text(ctx, X.say('newLeader'), 0, 12, F(900, 32), '#111827', 'center', 1, '2px', 320);
     ctx.restore();
   }
 
@@ -281,7 +284,7 @@ function drawRace(ctx, t, m, n0) {
   const lessonA = sm((t - T.lesson) / 0.3);
   capBox(ctx, 1, lessonA);
   const boardA = 1 - lessonA;
-  if (boardA > 0) {
+  if (boardA > 0 && X.on('board')) {
     ctx.save(); ctx.globalAlpha *= boardA;
     const k = S.length, rowH = Math.min(84, 290 / k), y0 = CAP.y + (CAP.h - rowH * k) / 2;
     const vals = S.map(s => interp(s, u)), top = Math.max(...vals);
@@ -293,13 +296,13 @@ function drawRace(ctx, t, m, n0) {
       const w = Math.max(8, BW * (m.log ? Math.log10(vals[j] / (lo * 0.9)) / Math.log10(top / (lo * 0.9)) : vals[j] / top));
       rr(ctx, BX, y - 18, w, 36, 18); ctx.fillStyle = A[j].color; ctx.globalAlpha = boardA * (lead ? 1 : 0.75); ctx.fill(); ctx.globalAlpha = boardA;
       text(ctx, money(vals[j]), PANEL.x + PANEL.w - 28, y + 15, F(900, 42), A[j].color, 'right', 1, '0px', 220);
-      if (done) { const inside = w > 120; text(ctx, multText(m.finals[j]), inside ? BX + w - 14 : BX + w + 12, y + 11, F(900, 30), inside ? '#0B1222' : COL.white, inside ? 'right' : 'left', sm((t - T.end - 0.4) / 0.3)); }
+      if (done && X.on('mult')) { const inside = w > 120; text(ctx, multText(m.finals[j]), inside ? BX + w - 14 : BX + w + 12, y + 11, F(900, 30), inside ? '#0B1222' : COL.white, inside ? 'right' : 'left', sm((t - T.end - 0.4) / 0.3)); }
     });
     ctx.restore();
   }
-  lesson(ctx, t, T.lesson, ep.lesson, wc);
-  endScreen(ctx, t, T.cta, END_LINES('Which one would you pick?'));
-  disclaimer(ctx);
+  lesson(ctx, t, T.lesson, X, wc);
+  endScreen(ctx, t, T.cta, END_LINES(X));
+  disclaimer(ctx, X);
   ctx.restore();
   // flash at the finish
   const fl = t >= T.end ? 0.35 * Math.exp(-(t - T.end) / 0.12) : 0;
@@ -326,7 +329,7 @@ function thousandModel(ep, data) {
   return { kind: 'thousand', ep, T, NF, a, s, n, uAt, valueAt, camHi, ip, il, dd, fin, up, yt: yearTicks(ep.start, n) };
 }
 
-function drawThousand(ctx, t, m, n0) {
+function drawThousand(ctx, t, m, n0, X) {
   const { ep, T, a, s, n } = m;
   const f = clamp(Math.round(t * FPS), 0, m.NF), u = m.uAt(t), v = m.valueAt(u);
   const gain = v >= 1000, col = gain ? COL.green : COL.red, rgb = gain ? '34,197,94' : '239,68,68';
@@ -336,54 +339,54 @@ function drawThousand(ctx, t, m, n0) {
   if (final) { const d = t - T.final, amp = 14 * Math.exp(-d / 0.09) * (m.up ? 0.4 : 1); sx = amp * Math.sin(2 * Math.PI * 23 * d); sy = amp * Math.cos(2 * Math.PI * 19 * d); }
   ctx.save(); ctx.translate(Math.round(sx), Math.round(sy));
 
-  badge(ctx, `💰 $1,000 IF… #${n0}`);
+  if (X.on('badge')) badge(ctx, X.say('badge'));
   // ── top: the hook → the live counter ──
   const goA = sm((t - T.go) / 0.35);
   if (goA < 1) {
     ctx.save(); ctx.globalAlpha *= 1 - goA;
-    text(ctx, 'If you put $1,000 in', MID, 262, F(700, 56), COL.white, 'center', 1, '0px', 900);
-    rich(ctx, [{ text: a.name, font: F(900, 118), color: a.color, glow: `rgba(${hexRGB(a.color)},0.6)`, blur: 30 }], MID, 380, 900);
-    text(ctx, `in ${longMonth(ep.start)}…`, MID, 456, F(800, 54), COL.amber, 'center', 1, '0px', 900);
+    if (X.on('hook1')) text(ctx, X.say('hook1'), MID, 262, F(700, 56), COL.white, 'center', 1, '0px', 900);
+    if (X.on('hookName')) rich(ctx, [{ text: X.say('hookName'), font: F(900, 118), color: a.color, glow: `rgba(${hexRGB(a.color)},0.6)`, blur: 30 }], MID, 380, 900);
+    if (X.on('hookWhen')) text(ctx, X.say('hookWhen'), MID, 456, F(800, 54), COL.amber, 'center', 1, '0px', 900);
     ctx.restore();
   }
   if (goA > 0) {
     ctx.save(); ctx.globalAlpha *= goA;
-    text(ctx, `$1,000 in ${a.name} · ${labM(ep.start)}`, MID, 248, F(800, 46), COL.muted, 'center', 1, '0px', 900);
+    if (X.on('topLine')) text(ctx, X.say('topLine'), MID, 248, F(800, 46), COL.muted, 'center', 1, '0px', 900);
     const pop = final ? 1.12 - 0.12 * outBack((t - T.final) / 0.45) : 1;
     ctx.save(); ctx.translate(MID, 395); ctx.scale(pop, pop); ctx.translate(-MID, -395);
-    rich(ctx, [{ text: money(v), font: F(900, 150), color: col, glow: `rgba(${rgb},0.65)`, blur: 30 }], MID, 395, 900);
+    if (X.on('counter')) rich(ctx, [{ text: money(v), font: F(900, 150), color: col, glow: `rgba(${rgb},0.65)`, blur: 30 }], MID, 395, 900);
     ctx.restore();
-    if (!final) text(ctx, `📅 ${dateAt(ep.start, Math.round(u))}`, MID, 476, F(800, 48), COL.white, 'center', 0.9, '0px', 900);
-    else text(ctx, m.fin >= 2000 ? `${multText(m.fin)} your money 🤑` : m.up ? `${multText(m.fin)} 🤑` : `Lost ${Math.round(100 - m.fin / 10)}% 😱`, MID, 480, F(900, 54), fc, 'center', sm((t - T.final - 0.2) / 0.3), '0px', 900);
+    if (!final) { if (X.on('date')) text(ctx, `📅 ${dateAt(ep.start, Math.round(u))}`, MID, 476, F(800, 48), COL.white, 'center', 0.9, '0px', 900); }
+    else if (X.on('result')) text(ctx, X.say('result'), MID, 480, F(900, 54), fc, 'center', sm((t - T.final - 0.2) / 0.3), '0px', 900);
     ctx.restore();
   }
 
   // ── chart ──
   panel(ctx);
-  text(ctx, `${a.name.toUpperCase()} · MONTHLY · PRICE ONLY`, PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 640);
+  if (X.on('panelLabel')) text(ctx, X.say('panelLabel'), PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 640);
   const X0 = PANEL.x + 24, X1 = PANEL.x + PANEL.w - 24;
-  const X = i => X0 + (X1 - X0) * i / (n - 1);
+  const Xi = i => X0 + (X1 - X0) * i / (n - 1);
   const sc = yScale(0, m.camHi[f], false);
   ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
-  grid(ctx, sc, kmoney, PANEL.x + 14, PANEL.x + PANEL.w - 14);
-  yearLabels(ctx, m.yt, X, u);
-  dashed(ctx, sc.y(1000), X0, X1, 'rgba(251,191,36,0.9)', '$1,000');
+  grid(ctx, sc, X.on('prices') ? kmoney : null, PANEL.x + 14, PANEL.x + PANEL.w - 14);
+  yearLabels(ctx, m.yt, Xi, u, X.on('years') ? 1 : 0);
+  dashed(ctx, sc.y(1000), X0, X1, 'rgba(251,191,36,0.9)', X.on('baseLine') ? X.say('baseLine') : '');
   // area: green above $1,000, red below
   const k = Math.floor(u);
-  const path = () => { ctx.beginPath(); ctx.moveTo(X(0), sc.y(s[0])); for (let i = 1; i <= k; i++) ctx.lineTo(X(i), sc.y(s[i])); if (u > k) ctx.lineTo(X(u), sc.y(v)); };
+  const path = () => { ctx.beginPath(); ctx.moveTo(Xi(0), sc.y(s[0])); for (let i = 1; i <= k; i++) ctx.lineTo(Xi(i), sc.y(s[i])); if (u > k) ctx.lineTo(Xi(u), sc.y(v)); };
   const yb = sc.y(1000);
   for (const [c, clipTop] of [['34,197,94', true], ['239,68,68', false]]) {
     ctx.save(); ctx.beginPath(); if (clipTop) ctx.rect(0, 0, LW, yb); else ctx.rect(0, yb, LW, LH); ctx.clip();
-    path(); ctx.lineTo(X(u), yb); ctx.lineTo(X(0), yb); ctx.closePath();
+    path(); ctx.lineTo(Xi(u), yb); ctx.lineTo(Xi(0), yb); ctx.closePath();
     const g = ctx.createLinearGradient(0, clipTop ? PLOT.top : PLOT.bottom, 0, yb); g.addColorStop(0, `rgba(${c},0.32)`); g.addColorStop(1, `rgba(${c},0.04)`);
     ctx.fillStyle = g; ctx.fill(); ctx.restore();
   }
-  drawLine(ctx, s, u, X, sc.y, '#F8FAFC', 5);
+  drawLine(ctx, s, u, Xi, sc.y, '#F8FAFC', 5);
   // the top and the bottom, marked once the line has passed them
   const mark = (i, label, c, above) => {
     const a2 = sm((u - i) / 3) * (1 - sm((t - T.cta) / 0.25));
-    if (a2 <= 0 || i === 0) return;
-    const x = X(i), y = sc.y(s[i]);
+    if (a2 <= 0 || i === 0 || !X.on('marks')) return;
+    const x = Xi(i), y = sc.y(s[i]);
     ctx.save(); ctx.globalAlpha *= a2; ctx.strokeStyle = c; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(x, y, 11, 0, 7); ctx.stroke();
     ctx.font = F(800, 26); const w = ctx.measureText(label).width + 24;
     const px = clamp(x - w / 2, PANEL.x + 12, PANEL.x + PANEL.w - 12 - w), py = above ? Math.max(PLOT.top - 8, y - 62) : Math.min(PLOT.bottom - 32, y + 20);
@@ -392,7 +395,7 @@ function drawThousand(ctx, t, m, n0) {
   };
   if (m.ip > 0 && s[m.ip] > 1000 * 1.05) mark(m.ip, `Top ${kmoney(s[m.ip])} · ${dateAt(ep.start, m.ip)}`, COL.green, true);
   if (m.il > 0 && s[m.il] < 1000 * 0.95) mark(m.il, `Low ${kmoney(s[m.il])} · ${dateAt(ep.start, m.il)}`, COL.red, false);
-  tipDot(ctx, X(u), sc.y(v), col, t);
+  tipDot(ctx, Xi(u), sc.y(v), col, t);
   ctx.restore();
 
   // ── bottom box: running stats → the result → the lesson ──
@@ -401,30 +404,36 @@ function drawThousand(ctx, t, m, n0) {
   const runA = win(t, -1, T.final, 0.25);
   if (runA > 0) {
     const ddv = m.dd[Math.min(m.n - 1, Math.floor(u))];
-    if (t < T.go) {
-      text(ctx, 'What is it worth', MID, CAP.y + 130, F(800, 58), COL.white, 'center', runA * (1 - goA));
-      text(ctx, 'today? Guess now 👇', MID, CAP.y + 210, F(800, 58), COL.amber, 'center', runA * (1 - goA));
+    if (t < T.go && X.on('guessAsk')) {
+      const [g1 = '', g2 = ''] = X.say('guessAsk').split('\n');
+      text(ctx, g1, MID, CAP.y + (g2 ? 130 : 170), F(800, 58), COL.white, 'center', runA * (1 - goA), '0px', 860);
+      if (g2) text(ctx, g2, MID, CAP.y + 210, F(800, 58), COL.amber, 'center', runA * (1 - goA), '0px', 860);
     }
     if (goA > 0) {
       let best = 1000; for (let i = 0; i <= Math.floor(u); i++) best = Math.max(best, s[i]); best = Math.max(best, v);
-      text(ctx, 'Highest so far', MID - 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA);
-      text(ctx, kmoney(best), MID - 222, CAP.y + 178, F(900, 76), COL.green, 'center', runA * goA, '0px', 400);
-      text(ctx, 'Biggest drop so far', MID + 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA);
-      text(ctx, ddv < -0.005 ? `−${Math.round(-ddv * 100)}%` : '0%', MID + 222, CAP.y + 178, F(900, 76), COL.red, 'center', runA * goA, '0px', 400);
-      text(ctx, 'Would you have held on?', MID, CAP.y + 268, F(700, 40), COL.white, 'center', runA * goA * 0.85);
+      if (X.on('highLabel')) text(ctx, X.say('highLabel'), MID - 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA, '0px', 420);
+      if (X.on('stats')) text(ctx, kmoney(best), MID - 222, CAP.y + 178, F(900, 76), COL.green, 'center', runA * goA, '0px', 400);
+      if (X.on('dropLabel')) text(ctx, X.say('dropLabel'), MID + 222, CAP.y + 96, F(700, 34), COL.muted, 'center', runA * goA, '0px', 420);
+      if (X.on('stats')) text(ctx, ddv < -0.005 ? `−${Math.round(-ddv * 100)}%` : '0%', MID + 222, CAP.y + 178, F(900, 76), COL.red, 'center', runA * goA, '0px', 400);
+      if (X.on('heldAsk')) text(ctx, X.say('heldAsk'), MID, CAP.y + 268, F(700, 40), COL.white, 'center', runA * goA * 0.85, '0px', 860);
     }
   }
   const resA = win(t, T.final, T.lesson, 0.25);
   if (resA > 0) {
-    text(ctx, `${labM(ep.start)} → ${labM(ep.end)}`, MID, CAP.y + 84, F(700, 40), COL.muted, 'center', resA);
-    rich(ctx, [{ text: '$1,000', font: F(900, 74), color: COL.white }, { text: '  →  ', font: F(700, 62), color: COL.muted },
-      { text: money(m.fin), font: F(900, 74), color: fc, glow: m.up ? 'rgba(34,197,94,0.6)' : 'rgba(239,68,68,0.6)', blur: 20 }], MID, CAP.y + 184, 860);
-    const note = m.up ? `On the way it fell as much as ${Math.round(-m.dd[m.n - 1] * 100)}%` : `At the worst it was ${money(m.s[m.il])}`;
-    text(ctx, note, MID, CAP.y + 266, F(700, 38), COL.amber, 'center', resA * sm((t - T.final - 0.5) / 0.3), '0px', 860);
+    if (X.on('resDates')) text(ctx, X.say('resDates'), MID, CAP.y + 84, F(700, 40), COL.muted, 'center', resA, '0px', 860);
+    const glowC = m.up ? 'rgba(34,197,94,0.6)' : 'rgba(239,68,68,0.6)';
+    if (X.on('resMoney')) {
+      ctx.save(); ctx.globalAlpha *= resA;
+      if (X.own('resMoney')) rich(ctx, [{ text: X.say('resMoney'), font: F(900, 74), color: fc, glow: glowC, blur: 20 }], MID, CAP.y + 184, 860);
+      else rich(ctx, [{ text: '$1,000', font: F(900, 74), color: COL.white }, { text: '  →  ', font: F(700, 62), color: COL.muted },
+        { text: money(m.fin), font: F(900, 74), color: fc, glow: glowC, blur: 20 }], MID, CAP.y + 184, 860);
+      ctx.restore();
+    }
+    if (X.on('resNote')) text(ctx, X.say('resNote'), MID, CAP.y + 266, F(700, 38), COL.amber, 'center', resA * sm((t - T.final - 0.5) / 0.3), '0px', 860);
   }
-  lesson(ctx, t, T.lesson, ep.lesson, fc);
-  endScreen(ctx, t, T.cta, END_LINES('Would you have held?'));
-  disclaimer(ctx);
+  lesson(ctx, t, T.lesson, X, fc);
+  endScreen(ctx, t, T.cta, END_LINES(X));
+  disclaimer(ctx, X);
   ctx.restore();
   const fl = final ? 0.4 * Math.exp(-(t - T.final) / 0.12) : 0;
   if (fl > 0.005) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, LW, LH); }
@@ -444,57 +453,57 @@ function guessModel(ep, data) {
   return { kind: 'guess', ep, T, NF, a, s, n, uAt, lo: Math.max(0, lo - pad), hi: hi + pad, optTimes, opts: ep.options.map(k => data.assets[k]), yt: yearTicks(ep.start, n) };
 }
 
-function drawGuess(ctx, t, m, n0) {
+function drawGuess(ctx, t, m, n0, X) {
   const { ep, T, a, s, n } = m;
   const u = m.uAt(t), rev = t >= T.reveal, ra = sm((t - T.reveal) / 0.4);
   background(ctx, rev ? hexRGB(a.color) : '56,189,248', rev ? 0.06 + 0.08 * ra : 0.08);
   const punch = rev ? 0.03 * Math.exp(-(t - T.reveal) / 0.14) : 0;
   ctx.save(); if (punch > 0.0005) { ctx.translate(MID, 860); ctx.scale(1 + punch, 1 + punch); ctx.translate(-MID, -860); }
 
-  badge(ctx, `🤔 GUESS THE MARKET #${n0}`);
+  if (X.on('badge')) badge(ctx, X.say('badge'));
   if (ra < 1) {
     ctx.save(); ctx.globalAlpha *= 1 - ra;
     const beat = t >= T.count ? 1 + 0.03 * Math.sin(2 * Math.PI * 1.6 * (t - T.count)) : 1;
     ctx.save(); ctx.translate(MID, 310); ctx.scale(beat, beat); ctx.translate(-MID, -310);
-    text(ctx, 'Which market is this?', MID, 310, F(900, 84), COL.white, 'center', 1, '0px', 900);
+    if (X.on('question')) text(ctx, X.say('question'), MID, 310, F(900, 84), COL.white, 'center', 1, '0px', 900);
     ctx.restore();
-    text(ctx, 'Name hidden · price hidden 🙈', MID, 392, F(700, 46), COL.amber, 'center', 1, '0px', 900);
-    text(ctx, 'Comment A, B, C or D 👇', MID, 464, F(800, 46), COL.white, 'center', 0.9, '0px', 900);
+    if (X.on('hidden')) text(ctx, X.say('hidden'), MID, 392, F(700, 46), COL.amber, 'center', 1, '0px', 900);
+    if (X.on('commentAsk')) text(ctx, X.say('commentAsk'), MID, 464, F(800, 46), COL.white, 'center', 0.9, '0px', 900);
     ctx.restore();
   }
   if (ra > 0) {
     const sc = 1.15 - 0.15 * outBack((t - T.reveal) / 0.45);
     ctx.save(); ctx.globalAlpha *= ra; ctx.translate(MID, 330); ctx.scale(sc, sc); ctx.translate(-MID, -330);
-    rich(ctx, [{ text: `${'ABCD'[ep.answer]}. ${a.name}`, font: F(900, 130), color: COL.white, glow: `rgba(${hexRGB(a.color)},0.8)`, blur: 34 }], MID, 330, 900);
+    if (X.on('answer')) rich(ctx, [{ text: X.say('answer'), font: F(900, 130), color: COL.white, glow: `rgba(${hexRGB(a.color)},0.8)`, blur: 34 }], MID, 330, 900);
     ctx.restore();
-    const x = s[n - 1] / s[0];
-    text(ctx, `${labM(ep.start)} → ${labM(ep.end)}`, MID, 418, F(700, 44), COL.muted, 'center', ra, '0px', 900);
-    text(ctx, `${x >= 1 ? (x >= 10 ? Math.round(x).toLocaleString('en-US') : x.toFixed(1)) + '×' : '−' + Math.round((1 - x) * 100) + '%'} in ${years(ep.start, n)} years`, MID, 482, F(900, 52), a.color, 'center', sm((t - T.reveal - 0.3) / 0.3), '0px', 900);
+    if (X.on('ansDates')) text(ctx, X.say('ansDates'), MID, 418, F(700, 44), COL.muted, 'center', ra, '0px', 900);
+    if (X.on('ansMove')) text(ctx, X.say('ansMove'), MID, 482, F(900, 52), a.color, 'center', sm((t - T.reveal - 0.3) / 0.3), '0px', 900);
   }
 
   // ── chart ──
   panel(ctx);
-  text(ctx, rev ? `${a.name.toUpperCase()} · MONTHLY` : '??? · MONTHLY', PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 520);
-  if (!rev) text(ctx, 'NAME HIDDEN 🙈', PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px', 320);
+  const pl = rev ? 'panelName' : 'panelLabel';
+  if (X.on(pl)) text(ctx, X.say(pl), PANEL.x + 26, PANEL.y + 48, F(700, 24), COL.muted, 'left', 1, '2px', 520);
+  if (!rev && X.on('nameTag')) text(ctx, X.say('nameTag'), PANEL.x + PANEL.w - 26, PANEL.y + 48, F(800, 26), COL.amber, 'right', 1, '2px', 320);
   const X0 = PANEL.x + 30, X1 = PANEL.x + PANEL.w - 30;
-  const X = i => X0 + (X1 - X0) * i / (n - 1);
+  const Xi = i => X0 + (X1 - X0) * i / (n - 1);
   const sc = yScale(m.lo, m.hi, false);
   ctx.save(); rr(ctx, PANEL.x + 2, PANEL.y + 70, PANEL.w - 4, PANEL.h - 72, 26); ctx.clip();
-  grid(ctx, sc, rev ? v => (v >= 100 ? kmoney(v) : `$${+v.toFixed(2)}`) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14, ra);
-  yearLabels(ctx, m.yt, X, u);
+  grid(ctx, sc, rev && X.on('prices') ? v => (v >= 100 ? kmoney(v) : `$${+v.toFixed(2)}`) : null, PANEL.x + 14, PANEL.x + PANEL.w - 14, ra);
+  yearLabels(ctx, m.yt, Xi, u, X.on('years') ? 1 : 0);
   // area + line: blue before the answer, the market's colour after
   const k = Math.floor(u), lc = rev ? a.color : '#93C5FD';
-  ctx.beginPath(); ctx.moveTo(X(0), PLOT.bottom + 60);
-  for (let i = 0; i <= k; i++) ctx.lineTo(X(i), sc.y(s[i]));
-  if (u > k) ctx.lineTo(X(u), sc.y(interp(s, u)));
-  ctx.lineTo(X(u), PLOT.bottom + 60); ctx.closePath();
+  ctx.beginPath(); ctx.moveTo(Xi(0), PLOT.bottom + 60);
+  for (let i = 0; i <= k; i++) ctx.lineTo(Xi(i), sc.y(s[i]));
+  if (u > k) ctx.lineTo(Xi(u), sc.y(interp(s, u)));
+  ctx.lineTo(Xi(u), PLOT.bottom + 60); ctx.closePath();
   const ag = ctx.createLinearGradient(0, PLOT.top, 0, PLOT.bottom + 60); ag.addColorStop(0, `rgba(${hexRGB(lc)},0.24)`); ag.addColorStop(1, `rgba(${hexRGB(lc)},0)`);
   ctx.fillStyle = ag; ctx.fill();
-  drawLine(ctx, s, u, X, sc.y, lc, 6);
-  tipDot(ctx, X(u), sc.y(interp(s, u)), lc, t);
+  drawLine(ctx, s, u, Xi, sc.y, lc, 6);
+  tipDot(ctx, Xi(u), sc.y(interp(s, u)), lc, t);
   ctx.restore();
   // 3-2-1
-  if (t >= T.count && t < T.reveal) {
+  if (t >= T.count && t < T.reveal && X.on('countdown')) {
     const i = Math.floor(t - T.count), w = (t - T.count) - i, num = 3 - i;
     const z = 0.6 + 0.4 * outBack(w / 0.3);
     ctx.save(); ctx.translate(MID, 860); ctx.scale(z, z);
@@ -509,11 +518,12 @@ function drawGuess(ctx, t, m, n0) {
   const factA = sm((t - T.fact) / 0.3);
   capBox(ctx, 1, factA);
   const optA = 1 - factA;
-  if (t < T.opts) {
-    text(ctx, 'Watch the chart…', MID, CAP.y + 150, F(800, 58), COL.white, 'center', optA * (1 - sm((t - T.opts + 0.3) / 0.3)));
-    text(ctx, 'the choices are coming', MID, CAP.y + 222, F(700, 46), COL.muted, 'center', optA * (1 - sm((t - T.opts + 0.3) / 0.3)));
+  if (t < T.opts && X.on('watch')) {
+    const [w1 = '', w2 = ''] = X.say('watch').split('\n'), wa = optA * (1 - sm((t - T.opts + 0.3) / 0.3));
+    text(ctx, w1, MID, CAP.y + (w2 ? 150 : 186), F(800, 58), COL.white, 'center', wa, '0px', 860);
+    if (w2) text(ctx, w2, MID, CAP.y + 222, F(700, 46), COL.muted, 'center', wa, '0px', 860);
   }
-  if (optA > 0) m.opts.forEach((o, i) => {
+  if (optA > 0 && X.on('options')) m.opts.forEach((o, i) => {
     const a0 = sm((t - m.optTimes[i]) / 0.25);
     if (a0 <= 0) return;
     const x = PANEL.x + 22 + (i % 2) * 444, y = CAP.y + 22 + Math.floor(i / 2) * 146, w = 420, h = 128;
@@ -531,17 +541,111 @@ function drawGuess(ctx, t, m, n0) {
     text(ctx, o.name + (rev && right ? ' ✓' : ''), x + 104, y + h / 2 + 16, F(800, 44), COL.white, 'left', 1, '0px', w - 120);
     ctx.restore();
   });
-  if (factA > 0) {
-    text(ctx, '💡 DID YOU KNOW?', MID, CAP.y + 74, F(900, 38), COL.amber, 'center', factA, '4px');
-    const ls = wrap(ctx, ep.fact, F(800, 52), 840).slice(0, 3);
-    const y0 = CAP.y + (ls.length >= 3 ? 146 : ls.length === 2 ? 170 : 200);
-    ls.forEach((l, i) => text(ctx, l, MID, y0 + i * 66, F(800, 52), i === 0 ? COL.white : a.color, 'center', factA * sm((t - T.fact - 0.25 * i) / 0.3), '0px', 860));
-  }
-  endScreen(ctx, t, T.cta, END_LINES('Did you get it right?'));
-  disclaimer(ctx);
+  lesson(ctx, t, T.fact, X, a.color, 'factTitle', 'fact');
+  endScreen(ctx, t, T.cta, END_LINES(X));
+  disclaimer(ctx, X);
   ctx.restore();
   const fl = rev ? 0.4 * Math.exp(-(t - T.reveal) / 0.12) : 0;
   if (fl > 0.005) { ctx.fillStyle = `rgba(255,255,255,${fl})`; ctx.fillRect(0, 0, LW, LH); }
+}
+
+// ── texts on screen: each one can be switched off, most can be rewritten ────
+// Same idea as the Chart Game. def(m, n) = the words as they come (m = the model, n = video #).
+// edit: 'list' = your words are used on every video of this format, 'video' = only on this one.
+// sample(m) describes a switch with nothing to rewrite (numbers that move, tags, the board).
+// at = a moment it's on screen (a number, or a function of the model), where = where it shows.
+// lines > 1 = one line per row. keep = we recommend leaving it on. on: false = off unless you switch it on.
+const raceMult = m => multText(m.finals[m.winner]);
+const END = (ask, at) => [
+  { id: 'endAsk', where: 'end screen, first line', at, group: 'End screen', def: () => ask, edit: 'list' },
+  { id: 'endComment', where: 'end screen', at, group: 'End screen', def: () => 'Comment below 👇', edit: 'list' },
+  { id: 'share', where: 'end screen', at, group: 'End screen', def: () => '📤 Send this to a friend who trades', edit: 'list' },
+  { id: 'follow', where: 'end screen, last line', at, group: 'End screen', def: () => 'Follow for more 🔔', edit: 'list' },
+  { id: 'disclaimer', where: 'tiny line at the very bottom', at: 1.2, group: 'Always', def: () => DISCLAIMER, edit: 'list', keep: true },
+];
+const PRICES = (at, what) => ({ id: 'prices', where: 'left side of the chart', at, group: 'Chart', sample: () => what });
+const YEARS = at => ({ id: 'years', where: 'under the chart', at, group: 'Chart', sample: m => `${m.yt.slice(0, 3).map(y => y[1]).join(', ')}… (year labels)` });
+export const TEXTS = {
+  race: [
+    { id: 'badge', where: 'small label at the very top', at: 1.2, group: 'Top', def: (m, n) => `🏁 MARKET RACE #${n}`, edit: 'list' },
+    { id: 'title', where: 'big title at the start', at: 1.2, group: 'Top', def: m => m.ep.title, edit: 'video' },
+    { id: 'sub', where: 'under the big title', at: 1.2, group: 'Top', def: m => `$1,000 in each · ${m.ep.span}`, edit: 'video' },
+    { id: 'question', where: 'under that, before the race starts', at: 1.2, group: 'Top', def: () => 'Who wins? Guess now 👇', edit: 'list' },
+    { id: 'date', where: 'under the title, during the race', at: 8, group: 'Top', sample: () => '📅 the date, moving with the race' },
+    { id: 'winner', where: 'big line at the finish', at: 16.6, group: 'Top', def: m => `🏆 ${m.A[m.winner].name} wins!`, edit: 'video' },
+    { id: 'winDates', where: 'under the winner', at: 16.6, group: 'Top', def: m => `${labM(m.ep.start)} → ${labM(m.ep.end)}`, edit: 'video' },
+    { id: 'winMoney', where: 'under the dates', at: 16.6, group: 'Top', def: m => `$1,000 → ${money(m.finals[m.winner])}`, edit: 'video' },
+    { id: 'panelLabel', where: 'top-left of the chart', at: 8, group: 'Chart', def: () => 'VALUE OF $1,000 · MONTHLY', edit: 'list' },
+    { id: 'scale', where: 'top-right of the chart', at: 8, group: 'Chart', def: m => (m.log ? 'LOG SCALE' : 'PRICE ONLY'), edit: 'video' },
+    PRICES(8, '$1,000, $2,000… (money labels)'),
+    YEARS(8),
+    { id: 'tags', where: 'at the end of each line', at: 8, group: 'Chart', sample: () => 'Money tags at the tip of each line' },
+    { id: 'newLeader', where: 'flash when the leader changes', at: m => (m.leadTimes[0] ?? 8) + 0.3, group: 'Chart', def: () => '⚡ NEW LEADER', edit: 'list' },
+    { id: 'board', where: 'bottom box, during the race', at: 8, group: 'Bottom box', sample: () => 'Leaderboard: 👑, names, bars and money' },
+    { id: 'mult', where: 'on the bars at the finish', at: 16.6, group: 'Bottom box', sample: m => `${raceMult(m)} on the winner's bar (how many times the money)` },
+    { id: 'lessonTitle', where: 'bottom box, near the end', at: 18.6, group: 'Bottom box', def: () => '💡 LESSON', edit: 'list' },
+    { id: 'lesson', where: 'bottom box, near the end', at: 18.6, group: 'Bottom box', def: m => m.ep.lesson, edit: 'video', lines: 3 },
+    ...END('Which one would you pick?', 21),
+  ],
+  thousand: [
+    { id: 'badge', where: 'small label at the very top', at: 1.2, group: 'Top', def: (m, n) => `💰 $1,000 IF… #${n}`, edit: 'list' },
+    { id: 'hook1', where: 'first line at the start', at: 1.2, group: 'Top', def: () => 'If you put $1,000 in', edit: 'list' },
+    { id: 'hookName', where: 'big name at the start', at: 1.2, group: 'Top', def: m => m.a.name, edit: 'video' },
+    { id: 'hookWhen', where: 'under the big name', at: 1.2, group: 'Top', def: m => `in ${longMonth(m.ep.start)}…`, edit: 'video' },
+    { id: 'topLine', where: 'top line once it starts', at: 7, group: 'Top', def: m => `$1,000 in ${m.a.name} · ${labM(m.ep.start)}`, edit: 'video' },
+    { id: 'counter', where: 'big number at the top', at: 7, group: 'Top', sample: () => 'The money, counting up and down' },
+    { id: 'date', where: 'under the big number', at: 7, group: 'Top', sample: () => '📅 the date, moving with the chart' },
+    { id: 'result', where: 'under the big number at the end', at: 14, group: 'Top', def: m => (m.fin >= 2000 ? `${multText(m.fin)} your money 🤑` : m.up ? `${multText(m.fin)} 🤑` : `Lost ${Math.round(100 - m.fin / 10)}% 😱`), edit: 'video' },
+    { id: 'panelLabel', where: 'top-left of the chart', at: 7, group: 'Chart', def: m => `${m.a.name.toUpperCase()} · MONTHLY · PRICE ONLY`, edit: 'video' },
+    { id: 'baseLine', where: 'on the dashed line', at: 7, group: 'Chart', def: () => '$1,000', edit: 'list' },
+    PRICES(7, '$1k, $2k… (money labels)'),
+    YEARS(7),
+    { id: 'marks', where: 'on the chart', at: 12.4, group: 'Chart', sample: () => 'Top and Low tags (with dates)' },
+    { id: 'guessAsk', where: 'bottom box at the start', at: 1.2, group: 'Bottom box', def: () => 'What is it worth\ntoday? Guess now 👇', edit: 'list', lines: 2 },
+    { id: 'highLabel', where: 'bottom box, left', at: 7, group: 'Bottom box', def: () => 'Highest so far', edit: 'list' },
+    { id: 'dropLabel', where: 'bottom box, right', at: 7, group: 'Bottom box', def: () => 'Biggest drop so far', edit: 'list' },
+    { id: 'stats', where: 'bottom box, under those two', at: 7, group: 'Bottom box', sample: () => 'The two numbers ($ highest, −% drop)' },
+    { id: 'heldAsk', where: 'bottom box, last line', at: 7, group: 'Bottom box', def: () => 'Would you have held on?', edit: 'list' },
+    { id: 'resDates', where: 'bottom box at the end', at: 14, group: 'Bottom box', def: m => `${labM(m.ep.start)} → ${labM(m.ep.end)}`, edit: 'video' },
+    { id: 'resMoney', where: 'bottom box at the end, big', at: 14, group: 'Bottom box', def: m => `$1,000  →  ${money(m.fin)}`, edit: 'video' },
+    { id: 'resNote', where: 'bottom box at the end, small', at: 14, group: 'Bottom box', def: m => (m.up ? `On the way it fell as much as ${Math.round(-m.dd[m.n - 1] * 100)}%` : `At the worst it was ${money(m.s[m.il])}`), edit: 'video' },
+    { id: 'lessonTitle', where: 'bottom box, near the end', at: 16.8, group: 'Bottom box', def: () => '💡 LESSON', edit: 'list' },
+    { id: 'lesson', where: 'bottom box, near the end', at: 16.8, group: 'Bottom box', def: m => m.ep.lesson, edit: 'video', lines: 3 },
+    ...END('Would you have held?', 19),
+  ],
+  guess: [
+    { id: 'badge', where: 'small label at the very top', at: 3, group: 'Top', def: (m, n) => `🤔 GUESS THE MARKET #${n}`, edit: 'list' },
+    { id: 'question', where: 'big title before the answer', at: 3, group: 'Top', def: () => 'Which market is this?', edit: 'list' },
+    { id: 'hidden', where: 'under the big title', at: 3, group: 'Top', def: () => 'Name hidden · price hidden 🙈', edit: 'list' },
+    { id: 'commentAsk', where: 'under that', at: 3, group: 'Top', def: () => 'Comment A, B, C or D 👇', edit: 'list' },
+    { id: 'answer', where: 'big answer after 3-2-1', at: 11, group: 'Top', def: m => `${'ABCD'[m.ep.answer]}. ${m.a.name}`, edit: 'video' },
+    { id: 'ansDates', where: 'under the answer', at: 11, group: 'Top', def: m => `${labM(m.ep.start)} → ${labM(m.ep.end)}`, edit: 'video' },
+    { id: 'ansMove', where: 'under the dates', at: 11, group: 'Top', def: m => { const x = m.s[m.n - 1] / m.s[0]; return `${x >= 1 ? (x >= 10 ? Math.round(x).toLocaleString('en-US') : x.toFixed(1)) + '×' : '−' + Math.round((1 - x) * 100) + '%'} in ${years(m.ep.start, m.n)} years`; }, edit: 'video' },
+    { id: 'panelLabel', where: 'top-left of the chart, before the answer', at: 3, group: 'Chart', def: () => '??? · MONTHLY', edit: 'list' },
+    { id: 'nameTag', where: 'top-right of the chart, before the answer', at: 3, group: 'Chart', def: () => 'NAME HIDDEN 🙈', edit: 'list' },
+    { id: 'panelName', where: 'top-left of the chart, after the answer', at: 11, group: 'Chart', def: m => `${m.a.name.toUpperCase()} · MONTHLY`, edit: 'video' },
+    PRICES(11, 'Price labels (only after the answer)'),
+    YEARS(3),
+    { id: 'countdown', where: 'middle of the chart', at: 7.3, group: 'Chart', sample: () => '3 · 2 · 1 countdown' },
+    { id: 'watch', where: 'bottom box at the start', at: 1, group: 'Bottom box', def: () => 'Watch the chart…\nthe choices are coming', edit: 'list', lines: 2 },
+    { id: 'options', where: 'bottom box', at: 5, group: 'Bottom box', sample: m => `The 4 choices: ${m.opts.map((o, i) => `${'ABCD'[i]}. ${o.name}`).join(' · ')}` },
+    { id: 'factTitle', where: 'bottom box, near the end', at: 14.6, group: 'Bottom box', def: () => '💡 DID YOU KNOW?', edit: 'list' },
+    { id: 'fact', where: 'bottom box, near the end', at: 14.6, group: 'Bottom box', def: m => m.ep.fact, edit: 'video', lines: 3 },
+    ...END('Did you get it right?', 17.4),
+  ],
+};
+export const textAt = (x, m) => (typeof x.at === 'function' ? x.at(m) : x.at);
+export const textDefault = x => x.on !== false;
+// the badge keeps its # number up to date, even in your own words
+const withNo = (x, v, n) => (x.id === 'badge' ? v.replace(/#\d+/, `#${n}`) : v);
+export function textWords(x, m, n, words) { return withNo(x, typeof words?.[x.id] === 'string' ? words[x.id] : x.def(m, n), n); }
+function textsOf(kind, m, n, choices = {}, words = {}) {
+  const on = {}, say = {};
+  for (const x of TEXTS[kind]) {
+    on[x.id] = typeof choices?.[x.id] === 'boolean' ? choices[x.id] : textDefault(x);
+    if (x.def) say[x.id] = textWords(x, m, n, words);
+  }
+  return { on: id => on[id] !== false, say: id => say[id] ?? '', own: id => typeof words?.[id] === 'string' };
 }
 
 // ── the three formats ───────────────────────────────────────────────────────
@@ -559,11 +663,13 @@ export function getModel(kind, ep, data) {
 export const totalOf = kind => ({ race: RT, thousand: KT, guess: GT })[kind].total;
 
 // A player for one episode on one canvas (any 9:16 size): draw(t), with a smooth loop back to frame 0.
-export function createShort(canvas, kind, ep, data, { n = 1 } = {}) {
+// texts: { id: true|false } (missing = recommended); words: { id: 'your words' } (missing = the original words)
+export function createShort(canvas, kind, ep, data, { n = 1, texts, words } = {}) {
   const m = getModel(kind, ep, data), K = KINDS[kind], T = m.T;
+  const X = textsOf(kind, m, n, texts, words);
   const ctx = canvas.getContext('2d'), scale = canvas.width / LW;
   let first = null;
-  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); K.draw(c, t, m, n); c.setTransform(1, 0, 0, 1, 0, 0); };
+  const paint = (c, t) => { c.setTransform(scale, 0, 0, scale, 0, 0); K.draw(c, t, m, n, X); c.setTransform(1, 0, 0, 1, 0, 0); };
   const prime = () => {
     if (!first) { first = document.createElement('canvas'); first.width = canvas.width; first.height = canvas.height; }
     paint(first.getContext('2d'), 0);

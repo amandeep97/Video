@@ -2,10 +2,11 @@
 // monthly prices. Same flow as the Chart Game: pick one, preview, make the video, post, tick it off.
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Clapperboard, RotateCcw, Volume2, ChevronRight, TrendingDown } from 'lucide-react';
+import { ArrowLeft, Play, Square, Film, Loader2, Check, AlertCircle, Clapperboard, RotateCcw, Volume2, ChevronRight, ChevronDown, TrendingDown, Type } from 'lucide-react';
 import { loadGameFonts, LW, LH } from '../services/chartGame.js';
 import {
   createShort, shortBuffer, postFor, getPosted, markPosted, unmarkPosted, nextNumber, totalOf, getModel, money, multText, labM,
+  TEXTS, textAt, textDefault, textWords,
 } from '../services/shortsVideo.js';
 import { recordCanvas, prepareAudio, canRecord } from '../services/aiVideo.js';
 import { saveVideo, loadVideo } from '../services/videoStore.js';
@@ -20,6 +21,11 @@ const KINDS = [
     what: 'A real long-term chart with the name and prices hidden, four choices, 3-2-1, then the answer and a fact. Viewers comment their letter.' },
 ];
 const TAB_KEY = 'sh_tab';
+// texts on screen: on/off per format (sh_texts_race…), your words per format (sh_words_race…) or per video (sh_words_video)
+const TEXT_KEY = kind => `sh_texts_${kind}`;
+const WORD_KEY = k => `sh_words_${k}`;
+const readObj = key => { try { const o = JSON.parse(localStorage.getItem(key) || '{}'); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch { return {}; } };
+const storeObj = (key, o) => { try { if (Object.keys(o).length) localStorage.setItem(key, JSON.stringify(o)); else localStorage.removeItem(key); } catch { /* private mode */ } };
 const savedTab = () => { try { const v = localStorage.getItem(TAB_KEY); return KINDS.some(k => k.id === v) ? v : 'race'; } catch { return 'race'; } };
 
 // one line about each episode for the list, and what only the user sees (the answer)
@@ -42,6 +48,11 @@ export default function Shorts() {
   const [progress, setProgress] = useState(0);
   const [video, setVideo] = useState(null);
   const [err, setErr] = useState('');
+  const [texts, setTexts] = useState(() => Object.fromEntries(KINDS.map(k => [k.id, readObj(TEXT_KEY(k.id))])));
+  const [words, setWords] = useState(() => ({ ...Object.fromEntries(KINDS.map(k => [k.id, readObj(WORD_KEY(k.id))])), video: readObj(WORD_KEY('video')) }));
+  const [showTexts, setShowTexts] = useState(false);
+  const [editing, setEditing] = useState(null); // id of the text being rewritten
+  const [peek, setPeek] = useState(null); // the moment the picture shows after a text is changed
   const canvasRef = useRef(null), playerRef = useRef(null), stopRef = useRef(null), videoRef = useRef(null);
   videoRef.current = video;
 
@@ -75,13 +86,74 @@ export default function Shorts() {
     try { localStorage.setItem(TAB_KEY, id); } catch { /* private mode */ }
   };
 
-  // a fresh player when the episode or number changes; frame 0 as the poster
+  // ── texts on screen ──
+  const TX = TEXTS[kind];
+  const groups = [...new Set(TX.map(x => x.group))];
+  const m = ep && data ? getModel(kind, ep, data) : null;
+  const myTexts = texts[kind];
+  const textsKey = JSON.stringify(myTexts);
+  const isOn = x => (typeof myTexts[x.id] === 'boolean' ? myTexts[x.id] : textDefault(x));
+  // this video's words: rewrites for the whole format, then this video's own
+  const myWords = useMemo(() => {
+    const w = {};
+    if (!ep) return w;
+    for (const x of TEXTS[kind]) {
+      const v = x.edit === 'list' ? words[kind][x.id] : x.edit === 'video' ? words.video[ep.id]?.[x.id] : undefined;
+      if (typeof v === 'string') w[x.id] = v;
+    }
+    return w;
+  }, [ep, kind, words]);
+  const wordsKey = JSON.stringify(myWords);
+  const offCount = TX.filter(x => !isOn(x)).length;
+  const rewritten = Object.keys(myWords).length;
+  const changed = rewritten > 0 || TX.some(x => isOn(x) !== textDefault(x));
+  const wordsOf = x => (typeof myWords[x.id] === 'string' ? myWords[x.id] : x.def ? x.def(m, n) : '');
+  const shownText = x => (x.def ? textWords(x, m, n, myWords).replace(/\n/g, ' ') : x.sample(m, n));
+  const setWord = (x, v) => {
+    const isDef = v === x.def(m, n);
+    setWords(all => {
+      const next = { ...all };
+      if (x.edit === 'list') {
+        const o = { ...all[kind] };
+        if (isDef) delete o[x.id]; else o[x.id] = v;
+        next[kind] = o; storeObj(WORD_KEY(kind), o);
+      } else {
+        const c = { ...all.video }, o = { ...(c[ep.id] || {}) };
+        if (isDef) delete o[x.id]; else o[x.id] = v;
+        if (Object.keys(o).length) c[ep.id] = o; else delete c[ep.id];
+        next.video = c; storeObj(WORD_KEY('video'), c);
+      }
+      return next;
+    });
+    setPeek(textAt(x, m));
+  };
+  const setText = (x, on) => {
+    const next = { ...myTexts };
+    if (on === textDefault(x)) delete next[x.id]; else next[x.id] = on;
+    setTexts(all => ({ ...all, [kind]: next }));
+    storeObj(TEXT_KEY(kind), next);
+    setPeek(textAt(x, m));
+  };
+  const resetTexts = () => {
+    setTexts(all => ({ ...all, [kind]: {} }));
+    storeObj(TEXT_KEY(kind), {});
+    setWords(all => {
+      const c = { ...all.video }; delete c[ep.id];
+      storeObj(WORD_KEY(kind), {}); storeObj(WORD_KEY('video'), c);
+      return { ...all, [kind]: {}, video: c };
+    });
+    setPeek(null); setEditing(null);
+  };
+  useEffect(() => { setPeek(null); setEditing(null); }, [kind, curId]);
+
+  // a fresh player when the episode, number or texts change; frame 0 as the poster
+  // (or the moment of the text you just changed, so you see it straight away)
   useEffect(() => {
     if (!ep || !data || !canvasRef.current) return;
     stopRef.current?.();
-    playerRef.current = createShort(canvasRef.current, kind, ep, data, { n });
-    playerRef.current.draw(0);
-  }, [ep, n, kind, data]);
+    playerRef.current = createShort(canvasRef.current, kind, ep, data, { n, texts: myTexts, words: myWords });
+    playerRef.current.draw(peek ?? 0);
+  }, [ep, n, kind, data, textsKey, wordsKey, peek]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // a video made earlier for this one + number is still there when you come back to post
   useEffect(() => {
@@ -111,7 +183,7 @@ export default function Shorts() {
       try { src?.stop(); } catch { /* already stopped */ }
       try { ac?.close(); } catch { /* closed */ }
       stopRef.current = null;
-      g.draw(0);
+      g.draw(0); setPeek(null);
       setPhase(videoRef.current ? 'done' : 'idle');
     };
     stopRef.current = stop;
@@ -150,7 +222,7 @@ export default function Shorts() {
       setPhase('idle');
     } finally {
       try { ac.close(); } catch { /* closed */ }
-      g.draw(0);
+      g.draw(0); setPeek(null);
     }
   };
 
@@ -228,6 +300,73 @@ export default function Shorts() {
                 </button>
                 <p className="text-[10px] text-white/30 leading-snug">{Math.round(total)} s, loops smoothly (replays count as views). Text stays clear of the Shorts buttons.</p>
               </div>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-black/20">
+              <button onClick={() => setShowTexts(v => !v)} disabled={busy} aria-expanded={showTexts}
+                className="w-full px-3 py-2.5 flex items-center gap-2 text-left">
+                <Type className="w-4 h-4 text-amber-300 flex-shrink-0" />
+                <span className="flex-1 min-w-0">
+                  <span className="block text-xs font-bold text-white">Texts on screen</span>
+                  <span className="block text-[10px] text-white/45">{changed ? `Your choice: ${offCount} of ${TX.length} off${rewritten ? `, ${rewritten} rewritten` : ''}` : 'Recommended look · tap to choose or rewrite'} · {K.label.replace(/^\S+ /, '')}</span>
+                </span>
+                <ChevronDown className={`w-4 h-4 text-white/40 transition-transform ${showTexts ? 'rotate-180' : ''}`} />
+              </button>
+              {showTexts && m && (
+                <div className="px-3 pb-3 space-y-3">
+                  <p className="text-[11px] text-white/50 leading-snug">Tap a line to switch it on or off. Tap ✏️ to write your own words. The picture above jumps to that moment so you can see it. Tap Preview to watch the whole video.</p>
+                  {groups.map(g => (
+                    <div key={g} className="space-y-1">
+                      <p className="text-[10px] font-bold text-white/40 uppercase tracking-widest">{g}</p>
+                      {TX.filter(x => x.group === g).map(x => {
+                        const on = isOn(x), own = typeof myWords[x.id] === 'string', open = editing === x.id;
+                        return (
+                          <div key={x.id}>
+                            <div className={`rounded-lg border flex items-stretch ${on ? 'border-white/15 bg-white/5' : 'border-white/5 bg-transparent'}`}>
+                              <button role="switch" aria-checked={on} onClick={() => setText(x, !on)} disabled={busy}
+                                className="flex-1 min-w-0 px-2.5 py-2 flex items-center gap-2.5 text-left">
+                                <span className={`relative w-8 h-[18px] rounded-full flex-shrink-0 transition-colors ${on ? 'bg-emerald-500' : 'bg-white/15'}`}>
+                                  <span className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${on ? 'left-[16px]' : 'left-[2px]'}`} />
+                                </span>
+                                <span className="flex-1 min-w-0">
+                                  <span className={`block text-xs leading-snug break-words ${on ? 'text-white' : 'text-white/35 line-through'}`}>{shownText(x)}{own && <span className="ml-1 text-[10px] text-amber-300/90 no-underline">(yours)</span>}</span>
+                                  {x.where && <span className="block text-[10px] leading-tight text-white/35">{x.where}</span>}
+                                </span>
+                              </button>
+                              {x.def && (
+                                <button onClick={() => { setEditing(open ? null : x.id); setPeek(textAt(x, m)); }} disabled={busy} aria-label={`Rewrite: ${shownText(x)}`}
+                                  className={`px-3 border-l border-white/10 text-sm ${open ? 'bg-amber-400/15' : ''}`}>✏️</button>
+                              )}
+                            </div>
+                            {open && x.def && (
+                              <div className="mt-1 rounded-lg border border-amber-400/30 bg-amber-400/5 p-2 space-y-1.5">
+                                {x.lines > 1 ? (
+                                  <textarea value={wordsOf(x)} rows={x.lines} onChange={e => setWord(x, e.target.value.split('\n').slice(0, x.lines).map(l => l.slice(0, 120)).join('\n'))} disabled={busy}
+                                    className="input-field text-base py-1.5 w-full leading-snug" aria-label={`Your words for: ${x.def(m, n).replace(/\n/g, ' ')}`} />
+                                ) : (
+                                  <input value={wordsOf(x)} onChange={e => setWord(x, e.target.value.slice(0, 80))} disabled={busy}
+                                    className="input-field text-base py-1.5 w-full" aria-label={`Your words for: ${x.def(m, n)}`} />
+                                )}
+                                <p className="text-[10px] text-white/45 leading-snug">
+                                  {x.lines > 1 ? `Up to ${x.lines} lines. Long lines wrap by themselves. ` : ''}
+                                  {x.id === 'badge' ? 'Keep a # number in it and it goes up by itself with each video. ' : ''}
+                                  {x.edit === 'list' ? `Used on all ${K.label.replace(/^\S+ /, '')} videos.` : 'Only for this video.'}
+                                  {own && <> <button onClick={() => setWord(x, x.def(m, n))} className="underline text-white/60">Use the original words</button></>}
+                                </p>
+                              </div>
+                            )}
+                            {x.keep && !on && <p className="text-[10px] text-amber-300/90 mt-1 leading-snug">Recommended: keep this on. It protects your channel on a finance topic.</p>}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-3">
+                    {changed && <button onClick={resetTexts} disabled={busy} className="text-[11px] text-white/50 underline flex items-center gap-1"><RotateCcw className="w-3 h-3" /> Back to recommended</button>}
+                    {video && <p className="text-[10px] text-amber-300/80 leading-snug flex-1">Your saved video still has the old texts. Tap Make the video again to use these.</p>}
+                  </div>
+                </div>
+              )}
             </div>
 
             <button onClick={make} disabled={busy} className="btn-primary w-full py-3 text-sm flex items-center justify-center gap-2">
